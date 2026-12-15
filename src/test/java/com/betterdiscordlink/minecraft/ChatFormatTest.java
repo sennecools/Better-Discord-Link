@@ -39,30 +39,74 @@ class ChatFormatTest {
     }
 
     @Test
-    void discordReplyShowsInlineMarkerWithQuotedTooltip() {
+    void discordReplyStacksQuotedHeaderAboveTheMessage() {
         var data = JsonParser.parseString("""
-                {"author":"Senne","text":"yes!","replyToAuthor":"senne1009","replyToText":"is this fixed?"}
+                {"author":"SenNerd","roleColor":"#ff5555","text":"replying in discord","replyToAuthor":"[All of Create] [Owner] senne1009","replyToText":"is this fixed?"}
                 """).getAsJsonObject();
         var line = ChatFormat.discord(data);
-        assertEquals("[Discord] Senne (replying to senne1009): yes!", line.getString());
-        assertEquals("Replying to senne1009: is this fixed?", ChatFormat.replyTooltip(data));
-        assertTrue(hasHover(line, " (replying to senne1009)"));
-        assertEquals(TextColor.fromLegacyFormat(ChatFormatting.GRAY), colourOf(line, " (replying to senne1009)"));
+        assertEquals("  \u250C\u2500 Reply: is this fixed?\n[Discord] SenNerd: replying in discord", line.getString());
+        assertEquals(TextColor.fromLegacyFormat(ChatFormatting.DARK_GRAY), colourOf(line, "  \u250C\u2500 "));
+        assertEquals(TextColor.fromLegacyFormat(ChatFormatting.GRAY), colourOf(line, "Reply: "));
+        assertEquals(TextColor.fromLegacyFormat(ChatFormatting.GRAY), colourOf(line, "is this fixed?"));
+        assertTrue(italicOf(line, "is this fixed?"));
+        assertEquals(TextColor.fromRgb(0xff5555), colourOf(line, "SenNerd"));
+        assertEquals("Replying to [All of Create] [Owner] senne1009\nis this fixed?", hoverOf(line, "is this fixed?"));
+        assertEquals(hoverOf(line, "is this fixed?"), hoverOf(line, "Reply: "));
+        assertEquals(hoverOf(line, "is this fixed?"), ChatFormat.replyTooltip(data));
+        assertNull(hoverOf(line, "SenNerd"));
+        assertFalse(line.getString().contains("replying to"));
     }
 
     @Test
-    void discordReplyWithoutQuotedTextHasNoTooltipAndNonRepliesAreUnchanged() {
-        var bare = JsonParser.parseString("""
-                {"author":"Senne","text":"yes!","replyToAuthor":"senne1009"}
+    void discordReplyTruncatesLongQuoteButKeepsFullTextInTooltip() {
+        var quoted = "word ".repeat(80);
+        var data = JsonParser.parseString("{\"author\":\"Senne\",\"text\":\"yes!\",\"replyToAuthor\":\"Bob\"}").getAsJsonObject();
+        data.addProperty("replyToText", quoted);
+        var line = ChatFormat.discord(data);
+        var full = ChatFormat.clean(quoted, 256);
+        assertTrue(full.length() > 200 && full.length() <= 256);
+        var snippet = full.substring(0, 45) + "...";
+        assertEquals(48, snippet.length());
+        assertEquals("  \u250C\u2500 Reply: " + snippet + "\n[Discord] Senne: yes!", line.getString());
+        assertEquals("Replying to Bob\n" + full, hoverOf(line, snippet));
+        var exact = "x".repeat(48);
+        data.addProperty("replyToText", exact);
+        assertTrue(ChatFormat.discord(data).getString().startsWith("  \u250C\u2500 Reply: " + exact + "\n"));
+    }
+
+    @Test
+    void discordReplyToAttachmentOnlyMessageShowsPlaceholder() {
+        var data = JsonParser.parseString("""
+                {"author":"Senne","text":"nice pic","replyToAuthor":"senne1009","replyToText":""}
                 """).getAsJsonObject();
-        assertEquals("[Discord] Senne (replying to senne1009): yes!", ChatFormat.discord(bare).getString());
-        assertEquals("", ChatFormat.replyTooltip(bare));
-        assertFalse(hasHover(ChatFormat.discord(bare), " (replying to senne1009)"));
-        var plain = JsonParser.parseString("""
-                {"author":"Senne","text":"yes!","replyToAuthor":"","replyToText":"stray"}
+        var line = ChatFormat.discord(data);
+        assertEquals("  \u250C\u2500 Reply: (attachment)\n[Discord] Senne: nice pic", line.getString());
+        assertEquals(TextColor.fromLegacyFormat(ChatFormatting.DARK_GRAY), colourOf(line, "(attachment)"));
+        assertTrue(italicOf(line, "(attachment)"));
+        assertEquals("Replying to senne1009", hoverOf(line, "(attachment)"));
+    }
+
+    @Test
+    void discordReplyWithOnlyQuotedTextHasAnonymousTooltip() {
+        var data = JsonParser.parseString("""
+                {"author":"Senne","text":"yes!","replyToAuthor":"","replyToText":"is this fixed?"}
                 """).getAsJsonObject();
-        assertEquals("[Discord] Senne: yes!", ChatFormat.discord(plain).getString());
-        assertEquals("[Discord] Senne: yes!", ChatFormat.discord(JsonParser.parseString("{\"author\":\"Senne\",\"text\":\"yes!\"}").getAsJsonObject()).getString());
+        var line = ChatFormat.discord(data);
+        assertEquals("  \u250C\u2500 Reply: is this fixed?\n[Discord] Senne: yes!", line.getString());
+        assertEquals("Replying to:\nis this fixed?", hoverOf(line, "is this fixed?"));
+    }
+
+    @Test
+    void discordNonReplyStaysOnASingleLine() {
+        var blank = JsonParser.parseString("""
+                {"author":"Senne","text":"hello","replyToAuthor":"","replyToText":""}
+                """).getAsJsonObject();
+        assertEquals("[Discord] Senne: hello", ChatFormat.discord(blank).getString());
+        assertEquals("", ChatFormat.replyTooltip(blank));
+        var absent = JsonParser.parseString("{\"author\":\"Senne\",\"text\":\"hello\",\"attachments\":[\"a.png\"]}").getAsJsonObject();
+        var line = ChatFormat.discord(absent).getString();
+        assertEquals("[Discord] Senne: hello [a.png]", line);
+        assertFalse(line.contains("\n"));
     }
 
     @Test
@@ -135,6 +179,16 @@ class ChatFormatTest {
 
     private static boolean hasHover(Component line, String text) {
         return line.visit((style, content) -> content.equals(text) ? Optional.of(style.getHoverEvent() != null) : Optional.empty(),
+                Style.EMPTY).orElse(false);
+    }
+
+    private static String hoverOf(Component line, String text) {
+        return line.visit((style, content) -> content.equals(text) ? Optional.of(Optional.ofNullable(ChatFormat.hoverText(style))) : Optional.empty(),
+                Style.EMPTY).flatMap(h -> h).orElse(null);
+    }
+
+    private static boolean italicOf(Component line, String text) {
+        return line.visit((style, content) -> content.equals(text) ? Optional.of(style.isItalic()) : Optional.empty(),
                 Style.EMPTY).orElse(false);
     }
 

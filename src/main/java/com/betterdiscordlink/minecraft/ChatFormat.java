@@ -17,6 +17,8 @@ final class ChatFormat {
     static final int MAX_TEXT = 1024;
     private static final int MAX_LABEL = 64;
     private static final int MAX_REPLY = 256;
+    private static final int MAX_SNIPPET = 48;
+    private static final String ELLIPSIS = "...";
 
     private ChatFormat() {
     }
@@ -27,8 +29,12 @@ final class ChatFormat {
         String color = string(data, "roleColor");
         TextColor roleColor = color.isEmpty() ? null : TextColor.parseColor(color).result().orElse(null);
         name.withStyle(style -> roleColor == null ? style.withColor(ChatFormatting.WHITE) : style.withColor(roleColor));
-        MutableComponent line = Component.literal("[Discord] ").withStyle(ChatFormatting.BLUE).append(name)
-                .append(reply(data))
+        MutableComponent line = Component.empty();
+        Component header = replyHeader(data);
+        if (header != null) {
+            line.append(header).append(Component.literal("\n"));
+        }
+        line.append(Component.literal("[Discord] ").withStyle(ChatFormatting.BLUE)).append(name)
                 .append(Component.literal(": ").withStyle(ChatFormatting.GRAY))
                 .append(Component.literal(clean(string(data, "text"), MAX_TEXT)).withStyle(ChatFormatting.WHITE));
         JsonElement attachments = data.get("attachments");
@@ -42,22 +48,38 @@ final class ChatFormat {
         return line;
     }
 
-    /** Inline {@code (replying to X)} marker whose tooltip quotes the replied-to message; empty for a non-reply. */
-    private static Component reply(JsonObject data) {
+    /** Stacked reply header quoting the replied-to message with a full-text hover; null for a non-reply. */
+    private static Component replyHeader(JsonObject data) {
         String author = clean(string(data, "replyToAuthor"), MAX_LABEL);
-        if (author.isEmpty()) {
-            return Component.empty();
+        String quoted = clean(string(data, "replyToText"), MAX_REPLY);
+        if (author.isEmpty() && quoted.isEmpty()) {
+            return null;
         }
-        MutableComponent marker = Component.literal(" (replying to " + author + ")").withStyle(ChatFormatting.GRAY);
-        String tooltip = replyTooltip(data);
-        return tooltip.isEmpty() ? marker : marker.withStyle(style -> hover(style, Component.literal(tooltip)));
+        Component snippet = quoted.isEmpty()
+                ? Component.literal("(attachment)").withStyle(ChatFormatting.DARK_GRAY, ChatFormatting.ITALIC)
+                : Component.literal(snippet(quoted)).withStyle(ChatFormatting.GRAY, ChatFormatting.ITALIC);
+        MutableComponent header = Component.literal("  \u250C\u2500 ").withStyle(ChatFormatting.DARK_GRAY)
+                .append(Component.literal("Reply: ").withStyle(ChatFormatting.GRAY))
+                .append(snippet);
+        return header.withStyle(style -> hover(style, Component.literal(replyTooltip(data))));
     }
 
-    /** Tooltip text quoting the replied-to message, empty when the reply carries no quoted text. */
+    private static String snippet(String quoted) {
+        if (quoted.codePointCount(0, quoted.length()) <= MAX_SNIPPET) {
+            return quoted;
+        }
+        int cut = quoted.offsetByCodePoints(0, MAX_SNIPPET - ELLIPSIS.length());
+        return quoted.substring(0, cut) + ELLIPSIS;
+    }
+
+    /** Hover text for the reply header: the replied-to author and full quoted text, empty for a non-reply. */
     static String replyTooltip(JsonObject data) {
         String author = clean(string(data, "replyToAuthor"), MAX_LABEL);
         String quoted = clean(string(data, "replyToText"), MAX_REPLY);
-        return author.isEmpty() || quoted.isEmpty() ? "" : "Replying to " + author + ": " + quoted;
+        if (author.isEmpty()) {
+            return quoted.isEmpty() ? "" : "Replying to:\n" + quoted;
+        }
+        return quoted.isEmpty() ? "Replying to " + author : "Replying to " + author + "\n" + quoted;
     }
 
     private static Style hover(Style style, Component tooltip) {
@@ -65,6 +87,20 @@ final class ChatFormat {
         /*return style.withHoverEvent(new HoverEvent.ShowText(tooltip));
         *///?} else {
         return style.withHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT, tooltip));
+        //?}
+    }
+
+    /** The text of a SHOW_TEXT hover event on this style, or null. */
+    static String hoverText(Style style) {
+        HoverEvent event = style.getHoverEvent();
+        //? if >=1.21.5 {
+        /*return event instanceof HoverEvent.ShowText show ? show.value().getString() : null;
+        *///?} else {
+        if (event == null || event.getAction() != HoverEvent.Action.SHOW_TEXT) {
+            return null;
+        }
+        Component value = event.getValue(HoverEvent.Action.SHOW_TEXT);
+        return value == null ? null : value.getString();
         //?}
     }
 
