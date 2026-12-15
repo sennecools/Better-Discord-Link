@@ -37,6 +37,7 @@ final class OutboundQueue {
             "server.event", new Policy(Lane.NORMAL, 5 * MINUTE, false, false),
             "chat.minecraft", new Policy(Lane.NORMAL, 30 * SECOND, false, false),
             "server.status", new Policy(Lane.LOW, MINUTE, false, true),
+            "server.command.result", new Policy(Lane.NORMAL, 5 * MINUTE, false, false),
             "console.batch", new Policy(Lane.LOW, MINUTE, false, false));
 
     private final Map<Lane, ArrayDeque<Item>> lanes = new EnumMap<>(Lane.class);

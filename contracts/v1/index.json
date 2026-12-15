@@ -12,6 +12,8 @@
   "hello",
   "ping",
   "pong",
+  "server.command",
+  "server.command.result",
   "server.event",
   "server.status",
   "state.delta",

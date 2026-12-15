@@ -160,7 +160,8 @@ class DiscordRestTest {
     @Test
     void webhookSendIsAnonymousAndSuppressesMentions() throws Exception {
         String content = "@everyone " + "x".repeat(2500);
-        await(rest.webhook("https://discord.com/api/webhooks/111/abc-DEF_9?thread_id=77", "  Discord\nClyde  ", content));
+        await(rest.webhook("https://discord.com/api/webhooks/111/abc-DEF_9?thread_id=77", "  Discord\nClyde  ",
+                "https://mc-heads.net/head/abc/128", content));
         Seen request = seen.get(0);
         assertNull(request.authorization());
         assertEquals("POST", request.method());
@@ -169,6 +170,7 @@ class DiscordRestTest {
         JsonObject body = request.json();
         assertEquals("{\"parse\":[]}", body.get("allowed_mentions").toString());
         assertEquals(2000, body.get("content").getAsString().length());
+        assertEquals("https://mc-heads.net/head/abc/128", body.get("avatar_url").getAsString());
         String username = body.get("username").getAsString();
         assertFalse(username.toLowerCase().contains("discord"));
         assertFalse(username.toLowerCase().contains("clyde"));
@@ -197,9 +199,9 @@ class DiscordRestTest {
                 "not a url",
                 "");
         for (String url : bad) {
-            assertInstanceOf(IllegalArgumentException.class, failure(rest.webhook(url, "n", "hi")), url);
+            assertInstanceOf(IllegalArgumentException.class, failure(rest.webhook(url, "n", null, "hi")), url);
         }
-        assertInstanceOf(IllegalArgumentException.class, failure(rest.webhook("https://discord.com/api/webhooks/1/abc", "n", "  ")));
+        assertInstanceOf(IllegalArgumentException.class, failure(rest.webhook("https://discord.com/api/webhooks/1/abc", "n", null, "  ")));
         assertTrue(seen.isEmpty());
     }
 
@@ -216,7 +218,7 @@ class DiscordRestTest {
     void missingTokenOnlyBlocksAuthenticatedRoutes() throws Exception {
         try (DiscordRest anonymous = new DiscordRest(" ", api(), 20)) {
             assertInstanceOf(IllegalStateException.class, failure(anonymous.request("GET", "/users/@me", null)));
-            await(anonymous.webhook("https://discord.com/api/webhooks/1/abc", null, "hi"));
+            await(anonymous.webhook("https://discord.com/api/webhooks/1/abc", null, null, "hi"));
             assertEquals(1, seen.size());
             assertNull(seen.get(0).authorization());
         }
@@ -263,7 +265,7 @@ class DiscordRestTest {
         CompletableFuture<JsonElement> first = rest.request("GET", "/guilds/1", null);
         assertTrue(applied.await(5, TimeUnit.SECONDS), "client never applied the global 429");
         CompletableFuture<JsonElement> second = rest.request("GET", "/guilds/2", null);
-        CompletableFuture<JsonElement> anonymous = rest.webhook("https://discord.com/api/webhooks/3/tok", "n", "hi");
+        CompletableFuture<JsonElement> anonymous = rest.webhook("https://discord.com/api/webhooks/3/tok", "n", null, "hi");
         await(first);
         await(second);
         await(anonymous);
@@ -321,7 +323,7 @@ class DiscordRestTest {
         replies.add(new Reply(401, "{\"message\":\"401: Unauthorized\",\"code\":0}", Map.of(), 0));
         failure(rest.request("GET", "/users/@me", null));
         assertInstanceOf(IllegalStateException.class, failure(rest.request("GET", "/guilds/1", null)));
-        await(rest.webhook("https://discord.com/api/webhooks/1/abc", "n", "hi"));
+        await(rest.webhook("https://discord.com/api/webhooks/1/abc", "n", null, "hi"));
         assertEquals(2, seen.size());
     }
 

@@ -20,6 +20,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.function.BiConsumer;
 import java.util.function.LongSupplier;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 
 /** Hub-equivalent identity authority for standalone mode; confined to the transport's worker thread. */
@@ -158,6 +159,40 @@ final class LocalAuthority {
         challenges.remove(match.id);
         attempts.remove(discordId);
         return new Verification(Outcome.LINKED, match.uuid, match.username);
+    }
+
+    /** Staff link that skips the code; refuses to move an existing link to a different account. */
+    Verification assign(UUID uuid, String name, String discordId, Collection<String> roles) {
+        IdentitySnapshot snapshot = state.get();
+        if (snapshot.bans().contains(discordId)) {
+            return new Verification(Outcome.BANNED, null, null);
+        }
+        IdentitySnapshot.Link existing = snapshot.links().get(uuid);
+        if (existing != null && !existing.discordId().equals(discordId)) {
+            return new Verification(Outcome.ALREADY_LINKED, null, null);
+        }
+        for (IdentitySnapshot.Link link : snapshot.links().values()) {
+            if (link.discordId().equals(discordId) && !link.uuid().equals(uuid)) {
+                return new Verification(Outcome.ALREADY_LINKED, null, null);
+            }
+        }
+        if (!link(uuid, discordId, name, roles)) {
+            return new Verification(Outcome.UNAVAILABLE, null, null);
+        }
+        challenges.values().removeIf(challenge -> uuid.equals(challenge.uuid));
+        return new Verification(Outcome.LINKED, uuid, name);
+    }
+
+    /** Removes the matching links and returns them; Discord IDs that keep another link are still linked. */
+    List<IdentitySnapshot.Link> unlink(Predicate<IdentitySnapshot.Link> match) {
+        List<IdentitySnapshot.Link> removed = state.get().links().values().stream().filter(match).toList();
+        for (IdentitySnapshot.Link link : removed) {
+            JsonObject data = delta("link_remove");
+            data.addProperty("uuid", link.uuid().toString());
+            data.addProperty("discordId", link.discordId());
+            receive.accept("state.delta", data);
+        }
+        return removed;
     }
 
     /** Returns true only when the bridge's snapshot shows the link after the synchronous receive. */

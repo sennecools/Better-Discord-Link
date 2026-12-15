@@ -292,6 +292,36 @@ class BridgeTest {
     }
 
     @Test
+    void serverCommandIsForwardedOnlyInsideAnAcceptedSession() throws IOException {
+        Bridge bridge = started(hubConfig());
+        bridge.receive("server.command", new JsonObject());
+        assertTrue(events.isEmpty());
+        bridge.receive("welcome", welcome("atm10", 0));
+        events.clear();
+        bridge.receive("server.command", new JsonObject());
+        assertEquals(List.of("server.command"), events);
+    }
+
+    @Test
+    void configuredRoleGatesApplyToSyncedRoles() throws IOException {
+        Config config = hubConfig();
+        config.requiredRoleIds = List.of("400000000000000001");
+        config.deniedRoleIds = List.of("400000000000000002");
+        Bridge bridge = synced(config, 3);
+        assertEquals(AdmissionPolicy.ROLE_REQUIRED, bridge.admit(STEVE, "Steve").reason());
+        JsonObject roles = new JsonObject();
+        roles.addProperty("revision", 4);
+        roles.addProperty("prevRevision", 3);
+        roles.addProperty("kind", "roles_update");
+        roles.addProperty("discordId", STEVE_DISCORD);
+        JsonArray granted = new JsonArray();
+        granted.add("400000000000000001");
+        roles.add("roles", granted);
+        bridge.receive("state.delta", roles);
+        assertTrue(bridge.admit(STEVE, "Steve").allowed());
+    }
+
+    @Test
     void disabledModeHasNoTransportOrCacheAndAdmitsEveryone() throws IOException {
         Bridge bridge = started(new Config());
         assertNull(transport);

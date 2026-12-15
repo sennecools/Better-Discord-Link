@@ -40,7 +40,8 @@ public final class HubTransport implements Transport {
     static final int CLOSE_SUPERSEDED = 4001;
     static final int CLOSE_UNSUPPORTED_VERSION = 4002;
     static final Set<String> FORWARDED = Set.of(
-            "welcome", "state.snapshot", "state.delta", "challenge.reserved", "chat.discord", "chat.remote");
+            "welcome", "state.snapshot", "state.delta", "challenge.reserved", "chat.discord", "chat.remote",
+            "server.command");
 
     private static final Logger LOG = LoggerFactory.getLogger("BetterDiscordLink/Hub");
     private static final int SEEN_IDS = 4096;
@@ -383,6 +384,9 @@ public final class HubTransport implements Transport {
                 capabilities.add("console");
             }
             capabilities.add("events");
+            if (config.remoteCommands.enabled) {
+                capabilities.add("remote_commands");
+            }
             data.add("capabilities", capabilities);
             return data;
         }
@@ -682,8 +686,13 @@ public final class HubTransport implements Transport {
                 ack(envelope.id(), null);
                 return;
             }
+            JsonObject data = envelope.data();
+            if (envelope.type().equals("server.command")) {
+                data = data.deepCopy();
+                data.addProperty("refId", envelope.id());
+            }
             try {
-                host.receive(envelope.type(), envelope.data());
+                host.receive(envelope.type(), data);
             } catch (RuntimeException e) {
                 LOG.error("Bridge failed to handle hub {}", envelope.type(), e);
                 ack(envelope.id(), "INTERNAL");

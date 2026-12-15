@@ -26,10 +26,15 @@ public final class Config {
     public static final String MODE_DISABLED = "disabled";
     public static final String MODE_HUB = "hub";
     public static final String MODE_DISCORD = "discord";
+    public static final String AVATAR_3D = "3d";
+    public static final String AVATAR_2D = "2d";
+    public static final List<String> DEFAULT_REMOTE_PREFIXES = List.of("list", "tps", "say", "whitelist", "kick", "bdl");
 
     private static final Set<String> MODES = Set.of(MODE_DISABLED, MODE_HUB, MODE_DISCORD);
     private static final Pattern SNOWFLAKE = Pattern.compile("\\d{17,20}");
     private static final Pattern SERVER_ID = Pattern.compile("[A-Za-z0-9_-]{1,64}");
+    private static final Pattern UUID_TEXT = Pattern.compile(
+            "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}");
     private static final Pattern ROLE_TARGET = Pattern.compile("(ftbranks|luckperms):[^\\s:]+");
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create();
 
@@ -48,6 +53,18 @@ public final class Config {
     public boolean globalChat = true;
     public boolean console = false;
     public Map<String, List<String>> roleMappings = new LinkedHashMap<>();
+    public List<String> requiredRoleIds = new ArrayList<>();
+    public List<String> deniedRoleIds = new ArrayList<>();
+    public List<String> hiddenPlayers = new ArrayList<>();
+    public List<String> staffRoleIds = new ArrayList<>();
+    public String verifiedRoleId = "";
+    public String avatarStyle = AVATAR_3D;
+    public RemoteCommands remoteCommands = new RemoteCommands();
+
+    public static final class RemoteCommands {
+        public boolean enabled = false;
+        public List<String> allowedPrefixes = new ArrayList<>(DEFAULT_REMOTE_PREFIXES);
+    }
 
     public static Config load(Path directory) throws IOException {
         Path file = directory.resolve(FILE_NAME);
@@ -101,6 +118,26 @@ public final class Config {
         channelId = clean(channelId);
         webhookUrl = clean(webhookUrl);
         consoleChannelId = clean(consoleChannelId);
+        verifiedRoleId = clean(verifiedRoleId);
+        avatarStyle = clean(avatarStyle).toLowerCase(Locale.ROOT);
+        if (avatarStyle.isEmpty()) {
+            avatarStyle = AVATAR_3D;
+        }
+        requiredRoleIds = cleanList(requiredRoleIds, false);
+        deniedRoleIds = cleanList(deniedRoleIds, false);
+        hiddenPlayers = cleanList(hiddenPlayers, true);
+        staffRoleIds = cleanList(staffRoleIds, false);
+        if (remoteCommands == null) {
+            remoteCommands = new RemoteCommands();
+        }
+        List<String> prefixes = new ArrayList<>();
+        for (String prefix : remoteCommands.allowedPrefixes == null ? List.<String>of() : remoteCommands.allowedPrefixes) {
+            String cleaned = clean(prefix).replaceFirst("^/+", "").replaceAll("\\s+", " ").toLowerCase(Locale.ROOT);
+            if (!cleaned.isEmpty() && !prefixes.contains(cleaned)) {
+                prefixes.add(cleaned);
+            }
+        }
+        remoteCommands.allowedPrefixes = List.copyOf(prefixes);
         Map<String, List<String>> mappings = new LinkedHashMap<>();
         if (roleMappings != null) {
             roleMappings.forEach((role, targets) -> {
@@ -151,6 +188,18 @@ public final class Config {
             if (console) {
                 requireSnowflake(problems, "consoleChannelId", consoleChannelId);
             }
+            if (!verifiedRoleId.isEmpty()) {
+                requireSnowflake(problems, "verifiedRoleId", verifiedRoleId);
+            }
+        }
+        if (!AVATAR_3D.equals(avatarStyle) && !AVATAR_2D.equals(avatarStyle)) {
+            problems.add("avatarStyle must be \"3d\" or \"2d\"");
+        }
+        requireSnowflakes(problems, "requiredRoleIds", requiredRoleIds);
+        requireSnowflakes(problems, "deniedRoleIds", deniedRoleIds);
+        requireSnowflakes(problems, "staffRoleIds", staffRoleIds);
+        if (!hiddenPlayers.stream().allMatch(id -> UUID_TEXT.matcher(id).matches())) {
+            problems.add("hiddenPlayers must be a list of player UUIDs");
         }
         roleMappings.forEach((role, targets) -> {
             if (!SNOWFLAKE.matcher(role).matches()) {
@@ -168,6 +217,8 @@ public final class Config {
         return "Config[mode=" + mode + ", serverId=" + serverId + ", guildId=" + guildId
                 + ", channelId=" + channelId + ", verificationRequired=" + verificationRequired
                 + ", globalChat=" + globalChat + ", console=" + console + ", roleMappings=" + roleMappings.size()
+                + ", requiredRoleIds=" + requiredRoleIds.size() + ", deniedRoleIds=" + deniedRoleIds.size()
+                + ", hiddenPlayers=" + hiddenPlayers.size() + ", remoteCommands=" + remoteCommands.enabled
                 + ", secrets=<redacted>]";
     }
 
@@ -175,6 +226,25 @@ public final class Config {
         if (!SNOWFLAKE.matcher(value).matches()) {
             problems.add(field + " must be a Discord snowflake ID");
         }
+    }
+
+    private static void requireSnowflakes(List<String> problems, String field, List<String> values) {
+        if (!values.stream().allMatch(value -> SNOWFLAKE.matcher(value).matches())) {
+            problems.add(field + " must be a list of Discord role IDs");
+        }
+    }
+
+    private static List<String> cleanList(List<String> values, boolean lowerCase) {
+        List<String> cleaned = new ArrayList<>();
+        if (values != null) {
+            for (String value : values) {
+                String item = lowerCase ? clean(value).toLowerCase(Locale.ROOT) : clean(value);
+                if (!item.isEmpty() && !cleaned.contains(item)) {
+                    cleaned.add(item);
+                }
+            }
+        }
+        return List.copyOf(cleaned);
     }
 
     private static boolean isUrl(String value, Set<String> schemes) {

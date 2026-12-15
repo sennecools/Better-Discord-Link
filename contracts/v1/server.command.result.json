@@ -1,0 +1,15 @@
+{
+  "v": 1,
+  "type": "server.command.result",
+  "id": "00000019-0000-4000-8000-000000000025",
+  "origin": "atm10",
+  "session": "2b7e1516-28ae-4d2a-a6f7-15880928aa01",
+  "seq": 12,
+  "ts": 1797330000147,
+  "data": {
+    "refId": "00000018-0000-4000-8000-000000000024",
+    "ok": true,
+    "output": "There are 3 of a max of 69 players online: senne1009, Alex, Steve",
+    "error": null
+  }
+}

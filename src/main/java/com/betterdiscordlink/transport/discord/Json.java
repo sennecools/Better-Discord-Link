@@ -41,6 +41,11 @@ final class Json {
         return fallback;
     }
 
+    static double dbl(JsonObject object, String key, double fallback) {
+        JsonElement value = object == null ? null : object.get(key);
+        return value instanceof JsonPrimitive primitive && primitive.isNumber() ? primitive.getAsDouble() : fallback;
+    }
+
     static boolean bool(JsonObject object, String key) {
         JsonElement value = object == null ? null : object.get(key);
         return value instanceof JsonPrimitive primitive && primitive.isBoolean() && primitive.getAsBoolean();

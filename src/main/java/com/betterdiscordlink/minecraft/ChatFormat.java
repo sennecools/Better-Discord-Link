@@ -6,6 +6,7 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonPrimitive;
 import net.minecraft.ChatFormatting;
+import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.HoverEvent;
 import net.minecraft.network.chat.MutableComponent;
@@ -64,6 +65,32 @@ final class ChatFormat {
         /*return style.withHoverEvent(new HoverEvent.ShowText(tooltip));
         *///?} else {
         return style.withHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT, tooltip));
+        //?}
+    }
+
+    /** "Discord: <invite>" where the invite opens in the browser when clicked. */
+    static Component invite(String url) {
+        MutableComponent link = Component.literal(url).withStyle(style -> openUrl(style, url)
+                .withColor(ChatFormatting.AQUA).withUnderlined(true));
+        link.withStyle(style -> hover(style, Component.literal("Open the Discord invite")));
+        return Component.literal("Discord: ").withStyle(ChatFormatting.GRAY).append(link);
+    }
+
+    private static Style openUrl(Style style, String url) {
+        //? if >=1.21.5 {
+        /*return style.withClickEvent(new ClickEvent.OpenUrl(java.net.URI.create(url)));
+        *///?} else {
+        return style.withClickEvent(new ClickEvent(ClickEvent.Action.OPEN_URL, url));
+        //?}
+    }
+
+    /** The URL an OPEN_URL click event on this style opens, or null. */
+    static String clickUrl(Style style) {
+        ClickEvent event = style.getClickEvent();
+        //? if >=1.21.5 {
+        /*return event instanceof ClickEvent.OpenUrl open ? open.uri().toString() : null;
+        *///?} else {
+        return event != null && event.getAction() == ClickEvent.Action.OPEN_URL ? event.getValue() : null;
         //?}
     }
 

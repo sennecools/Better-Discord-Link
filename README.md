@@ -25,9 +25,12 @@ to their Discord account before they can join, and Discord roles can grant ranks
 - **Account verification:** unlinked players get a short code when they try to join and finish linking on Discord.
 - **Role sync:** map Discord roles to FTB Ranks ranks or LuckPerms groups.
 - **Discord bans** keep a player out of the server.
+- **Role gates:** require a Discord role to join, or keep players with certain roles out.
 - **Server events:** joins, leaves, deaths and advancements, plus start and stop messages.
 - **Global chat** across several servers when you use a hub. Players can opt out.
 - **Console relay** to a Discord channel, with secrets and IP addresses removed before anything leaves the server.
+- **Hidden players:** vanished players never show up in Discord events or the online list.
+- **Remote commands** from the hub, limited to an allowlist and off by default.
 
 ## Modes
 
@@ -47,6 +50,7 @@ Set `mode` in the config. The default is `disabled`, which does nothing.
 | `/global toggle` (alias `/global`) | Turn global chat on or off for yourself |
 | `/g <message>` | Send one message to global chat |
 | `/verify` or `/verify info` | Show whether your account is linked, and how to link it |
+| `/discord` | Show the Discord invite as a clickable link |
 | `/bdl status` | **Admin:** mode, connection, revision, linked accounts and global chat state |
 | `/bdl reload` | **Admin:** reload the config and restart the connection |
 
@@ -58,6 +62,13 @@ Admin commands need operator level 2.
 |---|---|
 | `/verify <code>` | Link your Discord account using the code shown in Minecraft |
 | `/list` | List who is online |
+| `/online` | List who is online, with TPS and MSPT |
+| `/staff-verify <minecraft> <user>` | **Staff:** link a Minecraft account to a Discord member without a code |
+| `/staff-unverify [minecraft] [user]` | **Staff:** remove a link by Minecraft name or Discord member |
+
+The Discord commands above are for `discord` mode; in `hub` mode the hub provides its own. Staff means a role listed in
+`staffRoleIds`, or the Manage Server or Administrator permission. `/staff-verify` looks the name up with Mojang to get the
+UUID.
 
 ## Installation
 
@@ -80,6 +91,10 @@ Better Discord Link is for dedicated servers. It does nothing in singleplayer or
 | `globalChat` | `true` | both | Allow global chat |
 | `console` | `false` | both | Relay the server console |
 | `roleMappings` | empty | both | Discord role ID to a list of ranks or groups |
+| `requiredRoleIds` | empty | both | Discord role IDs; a player needs at least one of them to join |
+| `deniedRoleIds` | empty | both | Discord role IDs; a player with any of them cannot join |
+| `hiddenPlayers` | empty | both | Player UUIDs that are always hidden from Discord |
+| `remoteCommands` | off | hub | `enabled` and `allowedPrefixes`, see [Remote Commands](#remote-commands) |
 | `serverId` | empty | hub | ID for this server (letters, digits, `_` or `-`, up to 64) |
 | `hubUrl` | empty | hub | `ws://` or `wss://` URL of the hub |
 | `hubToken` | empty | hub | Secret for this server |
@@ -88,6 +103,9 @@ Better Discord Link is for dedicated servers. It does nothing in singleplayer or
 | `channelId` | empty | discord | Chat channel ID |
 | `webhookUrl` | empty | discord | Optional `https` webhook URL |
 | `consoleChannelId` | empty | discord | Console channel ID, required when `console` is on |
+| `verifiedRoleId` | empty | discord | Role given on link and taken away on unlink |
+| `staffRoleIds` | empty | discord | Role IDs allowed to use the staff commands |
+| `avatarStyle` | `3d` | discord | Webhook avatar: `3d` for a rendered head, `2d` for a flat face |
 
 ### Hub mode
 
@@ -156,6 +174,42 @@ told verification is temporarily unavailable and can try again shortly. In game,
 
 FTB Ranks, LuckPerms and [Better Leveling](https://github.com/sennecools/Better-Leveling) are optional. FTB Ranks and
 LuckPerms also supply the rank shown with relayed chat, and Better Leveling supplies the level and star.
+
+## Role Gates
+
+`requiredRoleIds` and `deniedRoleIds` are checked against the Discord roles synced for a linked player. A denied role
+always wins. When `requiredRoleIds` is set, a player has to be linked to join, even with `verificationRequired` off.
+
+```json
+{
+  "requiredRoleIds": ["123456789012345678"],
+  "deniedRoleIds": ["234567890123456789"]
+}
+```
+
+## Hidden Players
+
+Joins, leaves, deaths and advancements of a hidden player are not sent to Discord, and the player is left out of the
+online count and list. A player is hidden when their UUID is in `hiddenPlayers`, or when
+the Vanish (Fabric) or VanishMod (NeoForge) mod reports
+them as vanished. Neither mod is required.
+
+## Remote Commands
+
+In hub mode the hub can run console commands on the server and gets the output back. This is off by default:
+
+```json
+{
+  "remoteCommands": {
+    "enabled": true,
+    "allowedPrefixes": ["list", "tps", "say", "whitelist", "kick", "bdl"]
+  }
+}
+```
+
+A command runs only when it starts with one of the prefixes, so `whitelist` allows `whitelist add Steve` and
+`whitelist add` allows only that subcommand. Anything else is refused and logged. `"*"` allows every command; only add it
+if you trust everyone who can reach the hub. Commands run with console permissions on the server thread.
 
 ## Fail-Closed and Privacy
 

@@ -105,6 +105,45 @@ class ConfigTest {
     }
 
     @Test
+    void newOptionsDefaultSafely() throws IOException {
+        Config config = Config.load(dir);
+        assertTrue(config.requiredRoleIds.isEmpty());
+        assertTrue(config.deniedRoleIds.isEmpty());
+        assertTrue(config.hiddenPlayers.isEmpty());
+        assertTrue(config.staffRoleIds.isEmpty());
+        assertEquals("", config.verifiedRoleId);
+        assertEquals("3d", config.avatarStyle);
+        assertFalse(config.remoteCommands.enabled);
+        assertEquals(Config.DEFAULT_REMOTE_PREFIXES, config.remoteCommands.allowedPrefixes);
+        String written = Files.readString(dir.resolve(Config.FILE_NAME));
+        assertTrue(written.contains("\"remoteCommands\""));
+        assertTrue(written.contains("\"requiredRoleIds\""));
+    }
+
+    @Test
+    void newOptionsAreNormalizedAndValidated() throws IOException {
+        write("""
+                {"requiredRoleIds": [" %s ", "%s"], "hiddenPlayers": ["069A79F4-44E9-4726-A5BE-FCA90E38AAF5"],
+                 "avatarStyle": " 2D ", "remoteCommands": {"enabled": true, "allowedPrefixes": ["/List", " whitelist   add ", ""]}}
+                """.formatted(GUILD, GUILD));
+        Config config = Config.load(dir);
+        assertEquals(List.of(GUILD), config.requiredRoleIds);
+        assertEquals(List.of("069a79f4-44e9-4726-a5be-fca90e38aaf5"), config.hiddenPlayers);
+        assertEquals("2d", config.avatarStyle);
+        assertEquals(List.of("list", "whitelist add"), config.remoteCommands.allowedPrefixes);
+
+        write("""
+                {"deniedRoleIds": ["admins"], "hiddenPlayers": ["Steve"], "avatarStyle": "3D-ish",
+                 "mode": "discord", "botToken": "abc", "guildId": "%s", "channelId": "%s", "verifiedRoleId": "x",
+                 "staffRoleIds": ["mods"]}
+                """.formatted(GUILD, CHANNEL));
+        IOException error = assertThrows(IOException.class, () -> Config.load(dir));
+        for (String field : List.of("deniedRoleIds", "hiddenPlayers", "avatarStyle", "verifiedRoleId", "staffRoleIds")) {
+            assertTrue(error.getMessage().contains(field), field);
+        }
+    }
+
+    @Test
     void toStringRedactsSecrets() {
         Config config = new Config();
         config.hubToken = "hub-secret";

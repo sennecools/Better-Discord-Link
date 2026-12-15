@@ -3,14 +3,21 @@ package com.betterdiscordlink.minecraft;
 import com.betterdiscordlink.bridge.Bridge;
 import com.betterdiscordlink.config.Config;
 import com.betterdiscordlink.console.ConsoleRelay;
+import com.betterdiscordlink.core.RemoteCommandPolicy;
 import com.betterdiscordlink.integration.Integrations;
+import com.betterdiscordlink.integration.VanishAdapter;
+import com.google.gson.JsonNull;
 import com.google.gson.JsonObject;
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import net.minecraft.commands.CommandSource;
+import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
@@ -25,11 +32,13 @@ final class Session implements AutoCloseable {
     private final Bridge bridge;
     private final Integrations integrations;
     private final ConsoleRelay console;
+    private final VanishAdapter vanish;
     private ScheduledExecutorService scheduler;
     private volatile boolean closed;
 
     Session(MinecraftServer server, Path directory, Config config, String loader, String mcVersion) throws IOException {
         this.server = server;
+        this.vanish = VanishAdapter.load(config.hiddenPlayers);
         Bridge created = new Bridge(directory, config, mcVersion, loader, this::inbound);
         Integrations integrationsCreated = null;
         ConsoleRelay consoleCreated = null;
@@ -81,6 +90,9 @@ final class Session implements AutoCloseable {
     }
 
     void event(String event, ServerPlayer player, String text, String title, String description) {
+        if (player != null && hidden(player)) {
+            return;
+        }
         JsonObject data = new JsonObject();
         data.addProperty("event", event);
         data.addProperty("bootId", bridge.bootId());
@@ -141,9 +153,13 @@ final class Session implements AutoCloseable {
         chat(sender, text, sender == null || bridge.global(sender.getUUID()), kind);
     }
 
+    boolean hidden(ServerPlayer player) {
+        return vanish.hidden(player.getUUID(), player);
+    }
+
     private void status(ServerPlayer leaving) {
         List<String> names = server.getPlayerList().getPlayers().stream()
-                .filter(player -> player != leaving)
+                .filter(player -> player != leaving && !hidden(player))
                 .map(player -> player.getScoreboardName())
                 .toList();
         bridge.send("server.status", ServerStatus.payload(names, server.getMaxPlayers(),
@@ -181,7 +197,57 @@ final class Session implements AutoCloseable {
                 server.sendSystemMessage(line);
             }
             case "identity.changed" -> integrations.reconcile();
+            case "server.command" -> remoteCommand(data);
             default -> LOGGER.debug("Ignoring inbound Better Discord Link message {}", type);
+        }
+    }
+
+    private void remoteCommand(JsonObject data) {
+        String actor = ChatFormat.clean(ChatFormat.string(data, "actor"), 64);
+        Config.RemoteCommands settings = bridge.config().remoteCommands;
+        RemoteCommandPolicy.Verdict verdict = RemoteCommandPolicy.check(settings.enabled, settings.allowedPrefixes,
+                ChatFormat.string(data, "command"));
+        JsonObject result = new JsonObject();
+        result.addProperty("refId", ChatFormat.string(data, "refId"));
+        if (!verdict.allowed()) {
+            LOGGER.warn("Rejected remote command from {}: {}", actor.isEmpty() ? "hub" : actor, verdict.error());
+            result.addProperty("ok", false);
+            result.addProperty("output", "");
+            result.addProperty("error", verdict.error());
+        } else {
+            LOGGER.info("Running remote command from {}: /{}", actor.isEmpty() ? "hub" : actor, verdict.command());
+            List<String> lines = new ArrayList<>();
+            AtomicBoolean succeeded = new AtomicBoolean();
+            CommandSourceStack source = server.createCommandSourceStack()
+                    .withSource(new Capture(lines))
+                    .withCallback((success, value) -> succeeded.compareAndSet(false, success));
+            server.getCommands().performPrefixedCommand(source, verdict.command());
+            result.addProperty("ok", succeeded.get());
+            result.addProperty("output", RemoteCommandPolicy.output(lines));
+            result.add("error", JsonNull.INSTANCE);
+        }
+        bridge.send("server.command.result", result);
+    }
+
+    private record Capture(List<String> lines) implements CommandSource {
+        @Override
+        public void sendSystemMessage(Component message) {
+            lines.add(message.getString());
+        }
+
+        @Override
+        public boolean acceptsSuccess() {
+            return true;
+        }
+
+        @Override
+        public boolean acceptsFailure() {
+            return true;
+        }
+
+        @Override
+        public boolean shouldInformAdmins() {
+            return false;
         }
     }
 

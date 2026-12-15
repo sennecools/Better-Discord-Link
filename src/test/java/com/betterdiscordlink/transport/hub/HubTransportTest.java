@@ -140,6 +140,33 @@ class HubTransportTest {
     }
 
     @Test
+    void forwardsServerCommandWithItsEnvelopeIdAndSendsResult() throws Exception {
+        transport.start();
+        FakeHub.Peer peer = welcomed("s1");
+        JsonObject command = new JsonObject();
+        command.addProperty("command", "list");
+        command.addProperty("actor", "senne1009");
+        command.addProperty("refId", "spoofed");
+        peer.sendRaw(FakeHub.Peer.envelope("server.command", "cmd-1", "s1", peer.nextSeq(), command).toString());
+
+        Received received = host.next();
+        assertEquals("server.command", received.type());
+        assertEquals("list", received.data().get("command").getAsString());
+        assertEquals("cmd-1", received.data().get("refId").getAsString());
+        assertEquals("cmd-1", peer.next("ack").getAsJsonObject("data").get("refId").getAsString());
+
+        JsonObject result = new JsonObject();
+        result.addProperty("refId", "cmd-1");
+        result.addProperty("ok", true);
+        result.addProperty("output", "There are 0 of a max of 20 players online:");
+        result.add("error", JsonNull.INSTANCE);
+        assertTrue(transport.send("server.command.result", result));
+        JsonObject frame = nextApp(peer);
+        assertEquals("server.command.result", frame.get("type").getAsString());
+        assertEquals("cmd-1", frame.getAsJsonObject("data").get("refId").getAsString());
+    }
+
+    @Test
     void bridgeFailureIsNackedAndCanBeRedelivered() throws Exception {
         transport.start();
         FakeHub.Peer peer = welcomed("s1");

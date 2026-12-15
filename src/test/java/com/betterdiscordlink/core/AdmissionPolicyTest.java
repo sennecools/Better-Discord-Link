@@ -93,6 +93,61 @@ class AdmissionPolicyTest {
     }
 
     @Test
+    void deniedRoleBlocksLinkedPlayer() {
+        AdmissionPolicy gated = new AdmissionPolicy(List.of(), List.of("900"));
+        IdentitySnapshot snapshot = withRoles(STEVE, "111", "900", "5");
+        Decision decision = gated.decide(true, STEVE, "Steve", snapshot, false, pool);
+        assertEquals(Decision.deny(AdmissionPolicy.ROLE_DENIED), decision);
+        assertTrue(gated.decide(true, STEVE, "Steve", withRoles(STEVE, "111", "5"), false, pool).allowed());
+    }
+
+    @Test
+    void requiredRolesNeedAtLeastOneMatch() {
+        AdmissionPolicy gated = new AdmissionPolicy(List.of("700", "701"), List.of());
+        assertEquals(Decision.deny(AdmissionPolicy.ROLE_REQUIRED),
+                gated.decide(true, STEVE, "Steve", withRoles(STEVE, "111", "5"), true, pool));
+        assertTrue(gated.decide(true, STEVE, "Steve", withRoles(STEVE, "111", "701"), true, pool).allowed());
+    }
+
+    @Test
+    void deniedRoleWinsOverRequiredRole() {
+        AdmissionPolicy gated = new AdmissionPolicy(List.of("700"), List.of("900"));
+        assertEquals(Decision.deny(AdmissionPolicy.ROLE_DENIED),
+                gated.decide(true, STEVE, "Steve", withRoles(STEVE, "111", "700", "900"), true, pool));
+    }
+
+    @Test
+    void requiredRolesImplyVerificationForUnlinkedPlayers() {
+        stock();
+        AdmissionPolicy gated = new AdmissionPolicy(List.of("700"), List.of());
+        UUID stranger = UUID.randomUUID();
+        assertEquals(new Decision(false, "482910", AdmissionPolicy.VERIFY),
+                gated.decide(true, stranger, "New", IdentitySnapshotTest.base(), false, pool));
+        assertEquals(Decision.deny(AdmissionPolicy.UNAVAILABLE),
+                gated.decide(true, stranger, "New", IdentitySnapshot.empty(), false, pool));
+        AdmissionPolicy denyOnly = new AdmissionPolicy(List.of(), List.of("900"));
+        assertTrue(denyOnly.decide(true, UUID.randomUUID(), "Other", IdentitySnapshotTest.base(), false, pool).allowed());
+    }
+
+    @Test
+    void banStillWinsOverRoleGates() {
+        IdentitySnapshot banned = withRoles(STEVE, "111", "700").applyDelta(IdentitySnapshotTest.json(
+                "{\"revision\":44,\"prevRevision\":43,\"kind\":\"ban_update\",\"discordId\":\"111\",\"banned\":true}"));
+        AdmissionPolicy gated = new AdmissionPolicy(List.of("700"), List.of());
+        assertEquals(Decision.deny(AdmissionPolicy.BANNED), gated.decide(true, STEVE, "Steve", banned, true, pool));
+    }
+
+    private static IdentitySnapshot withRoles(UUID player, String discordId, String... roles) {
+        StringBuilder list = new StringBuilder();
+        for (String role : roles) {
+            list.append(list.isEmpty() ? "" : ",").append('"').append(role).append('"');
+        }
+        return IdentitySnapshotTest.base().applyDelta(IdentitySnapshotTest.json(
+                "{\"revision\":43,\"prevRevision\":42,\"kind\":\"link_upsert\",\"uuid\":\"%s\",\"discordId\":\"%s\",\"roles\":[%s]}"
+                        .formatted(player, discordId, list)));
+    }
+
+    @Test
     void decisionInvariants() {
         assertThrows(IllegalArgumentException.class, () -> new Decision(true, "123456", null));
         assertThrows(IllegalArgumentException.class, () -> new Decision(false, "123456", null));

@@ -30,6 +30,17 @@ public final class Stubs {
 
     static final Reflect.Classes NONE = classes(Map.of());
 
+    public static final class VanishApi {
+        static final Set<Object> VANISHED = new HashSet<>();
+
+        public static boolean isVanished(Object player) {
+            if ("boom".equals(player)) {
+                throw new IllegalStateException("vanish mod broke");
+            }
+            return VANISHED.contains(player);
+        }
+    }
+
     public static final class LevelingApi {
         static final Map<UUID, Object> VIEWS = new HashMap<>();
         static RuntimeException failure;

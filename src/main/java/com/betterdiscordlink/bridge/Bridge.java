@@ -58,7 +58,7 @@ public final class Bridge implements AutoCloseable {
     private final boolean storeBlocked;
     private final GlobalOptOuts optOuts;
     private final ChallengePool pool;
-    private final AdmissionPolicy policy = new AdmissionPolicy();
+    private final AdmissionPolicy policy;
 
     private final Object lock = new Object();
     private final SnapshotAssembler assembler = new SnapshotAssembler();
@@ -97,6 +97,7 @@ public final class Bridge implements AutoCloseable {
         this.loader = Objects.requireNonNull(loader, "loader");
         this.inbound = Objects.requireNonNull(inbound, "inbound");
         this.transportFactory = Objects.requireNonNull(transportFactory, "transportFactory");
+        this.policy = new AdmissionPolicy(config.requiredRoleIds, config.deniedRoleIds);
         Files.createDirectories(directory);
         this.optOuts = new GlobalOptOuts(directory.resolve("global-chat-optout.json"));
         if (config.disabled()) {
@@ -396,7 +397,7 @@ public final class Bridge implements AutoCloseable {
                 }
             }
             case "challenge.reserved" -> deferred.add(() -> pool.accept(data));
-            case "chat.discord" -> deferred.add(() -> inbound.accept(type, data));
+            case "chat.discord", "server.command" -> deferred.add(() -> inbound.accept(type, data));
             case "chat.remote" -> {
                 if (globalEnabled()) {
                     deferred.add(() -> inbound.accept(type, data));

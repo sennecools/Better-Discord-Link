@@ -9,11 +9,14 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 
+import java.math.BigInteger;
 import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Random;
 import java.util.Set;
 import java.util.UUID;
@@ -40,6 +43,9 @@ public final class DiscordTransport implements Transport {
     private static final int PAGE = 1000;
     private static final Pattern CODE = Pattern.compile("\\d{6}");
     private static final long CLOSE_GRACE_MS = 5_000L;
+    private static final int ADMINISTRATOR = 3;
+    private static final int MANAGE_GUILD = 5;
+    private static final String NIL_UUID = "00000000-0000-0000-0000-000000000000";
 
     interface Host {
         Config config();
@@ -54,7 +60,13 @@ public final class DiscordTransport implements Transport {
     interface Rest {
         CompletableFuture<JsonElement> request(String method, String path, JsonElement body);
 
-        CompletableFuture<JsonElement> webhook(String url, String username, String content);
+        CompletableFuture<JsonElement> webhook(String url, String username, String avatarUrl, String content);
+
+        void close();
+    }
+
+    interface Profiles {
+        CompletableFuture<Optional<MojangProfiles.Profile>> lookup(String name);
 
         void close();
     }
@@ -77,6 +89,7 @@ public final class DiscordTransport implements Transport {
     private final Map<String, String> channels = new HashMap<>();
 
     private final Rest rest;
+    private final Profiles profiles;
     private volatile Socket socket;
     private volatile boolean ready;
     private volatile boolean closed;
@@ -100,13 +113,15 @@ public final class DiscordTransport implements Transport {
                     return thread;
                 }),
                 new SecureRandom(),
-                System::currentTimeMillis);
+                System::currentTimeMillis,
+                MojangProfiles::new);
     }
 
     DiscordTransport(Host host, Supplier<Rest> rest, Function<BiConsumer<String, JsonObject>, Socket> socket,
-                     Executor worker, Random random, LongSupplier clock) {
+                     Executor worker, Random random, LongSupplier clock, Supplier<Profiles> profiles) {
         this.host = host;
         this.rest = configured(host.config()) ? rest.get() : null;
+        this.profiles = this.rest == null ? null : profiles.get();
         this.socketFactory = socket;
         this.worker = worker;
         this.authority = new LocalAuthority(host::snapshot, host::receive, clock, random);
@@ -178,6 +193,9 @@ public final class DiscordTransport implements Transport {
         }
         if (rest != null) {
             rest.close();
+        }
+        if (profiles != null) {
+            profiles.close();
         }
     }
 
@@ -349,6 +367,15 @@ public final class DiscordTransport implements Transport {
         JsonArray commands = new JsonArray();
         commands.add(command("verify", "Link your Minecraft account", options));
         commands.add(command("list", "Show who is online on the Minecraft server", null));
+        commands.add(command("online", "Show online players and server performance", null));
+        JsonArray staffVerify = new JsonArray();
+        staffVerify.add(option(3, "minecraft", "Minecraft username", true));
+        staffVerify.add(option(6, "user", "Discord member to link", true));
+        commands.add(staffOnly(command("staff-verify", "Link a Minecraft account to a Discord member", staffVerify)));
+        JsonArray staffUnverify = new JsonArray();
+        staffUnverify.add(option(3, "minecraft", "Minecraft username to unlink", false));
+        staffUnverify.add(option(6, "user", "Discord member to unlink", false));
+        commands.add(staffOnly(command("staff-unverify", "Remove a Minecraft account link", staffUnverify)));
         call("PUT", "/applications/" + applicationId + "/guilds/" + guildId + "/commands", commands, result -> commandsRegistered = true);
     }
 
@@ -360,6 +387,23 @@ public final class DiscordTransport implements Transport {
         command.addProperty("dm_permission", false);
         if (options != null) {
             command.add("options", options);
+        }
+        return command;
+    }
+
+    private static JsonObject option(int type, String name, String description, boolean required) {
+        JsonObject option = new JsonObject();
+        option.addProperty("type", type);
+        option.addProperty("name", name);
+        option.addProperty("description", description);
+        option.addProperty("required", required);
+        return option;
+    }
+
+    /** Hidden from regular members by default unless staff roles are configured, since those need to see it. */
+    private JsonObject staffOnly(JsonObject command) {
+        if (host.config().staffRoleIds.isEmpty()) {
+            command.addProperty("default_member_permissions", String.valueOf(1L << MANAGE_GUILD));
         }
         return command;
     }
@@ -421,8 +465,127 @@ public final class DiscordTransport implements Transport {
         switch (String.valueOf(Json.str(data, "name"))) {
             case "verify" -> verify(id, token, userId, member, data);
             case "list" -> reply(id, token, playerList(), false);
+            case "online" -> reply(id, token, onlineSummary(), false);
+            case "staff-verify", "staff-unverify" -> {
+                if (!staff(member)) {
+                    reply(id, token, "You need a staff role or the Manage Server permission to use this command.", true);
+                } else if ("staff-verify".equals(Json.str(data, "name"))) {
+                    staffVerify(id, token, data);
+                } else {
+                    staffUnverify(id, token, data);
+                }
+            }
             default -> {
             }
+        }
+    }
+
+    private boolean staff(JsonObject member) {
+        String permissions = Json.str(member, "permissions");
+        if (permissions != null && permissions.matches("\\d{1,40}")) {
+            BigInteger bits = new BigInteger(permissions);
+            if (bits.testBit(ADMINISTRATOR) || bits.testBit(MANAGE_GUILD)) {
+                return true;
+            }
+        }
+        List<String> roles = Json.strings(Json.arr(member, "roles"));
+        return host.config().staffRoleIds.stream().anyMatch(roles::contains);
+    }
+
+    private static String optionValue(JsonObject data, String name) {
+        for (JsonElement option : Json.arr(data, "options")) {
+            if (option.isJsonObject() && name.equals(Json.str(option.getAsJsonObject(), "name"))) {
+                String value = Json.str(option.getAsJsonObject(), "value");
+                return value == null ? null : value.strip();
+            }
+        }
+        return null;
+    }
+
+    private void staffVerify(String id, String token, JsonObject data) {
+        String name = optionValue(data, "minecraft");
+        String discordId = optionValue(data, "user");
+        JsonObject target = Json.obj(Json.obj(Json.obj(data, "resolved"), "members"), String.valueOf(discordId));
+        if (!MojangProfiles.validName(name)) {
+            reply(id, token, "That is not a valid Minecraft username.", true);
+            return;
+        }
+        if (discordId == null || target == null) {
+            reply(id, token, "That user is not a member of this Discord server.", true);
+            return;
+        }
+        List<String> roles = Json.strings(Json.arr(target, "roles"));
+        defer(id, token);
+        profiles.lookup(name).whenComplete((profile, error) -> post(() -> {
+            if (error != null) {
+                LOG.log(System.Logger.Level.WARNING, "Mojang profile lookup failed: " + rootMessage(error));
+                followUp(token, "Could not reach Mojang to look up that player. Try again in a moment.");
+            } else if (profile.isEmpty()) {
+                followUp(token, "No Minecraft account is named **" + DiscordText.escape(name) + "**.");
+            } else {
+                MojangProfiles.Profile found = profile.get();
+                LocalAuthority.Verification result = authority.assign(found.uuid(), found.name(), discordId, roles);
+                if (result.outcome() == LocalAuthority.Outcome.LINKED) {
+                    verifiedRole("PUT", discordId);
+                }
+                followUp(token, switch (result.outcome()) {
+                    case LINKED -> "Linked **" + DiscordText.escape(found.name()) + "** to <@" + discordId + ">.";
+                    case ALREADY_LINKED -> "That Minecraft account or Discord member is already linked. Unlink it first.";
+                    case BANNED -> "That Discord member is banned.";
+                    default -> "Linking is temporarily unavailable. Try again in a moment.";
+                });
+            }
+        }));
+    }
+
+    private void staffUnverify(String id, String token, JsonObject data) {
+        String name = optionValue(data, "minecraft");
+        String discordId = optionValue(data, "user");
+        if (discordId != null) {
+            reply(id, token, unlinked(authority.unlink(link -> link.discordId().equals(discordId))), true);
+            return;
+        }
+        if (!MojangProfiles.validName(name)) {
+            reply(id, token, "Give a Minecraft username or a Discord member to unlink.", true);
+            return;
+        }
+        String lower = name.toLowerCase(Locale.ROOT);
+        if (host.snapshot().links().values().stream().anyMatch(link -> link.lastName().toLowerCase(Locale.ROOT).equals(lower))) {
+            reply(id, token, unlinked(authority.unlink(link -> link.lastName().toLowerCase(Locale.ROOT).equals(lower))), true);
+            return;
+        }
+        defer(id, token);
+        profiles.lookup(name).whenComplete((profile, error) -> post(() -> {
+            if (error != null) {
+                LOG.log(System.Logger.Level.WARNING, "Mojang profile lookup failed: " + rootMessage(error));
+                followUp(token, "Could not reach Mojang to look up that player. Try again in a moment.");
+                return;
+            }
+            UUID uuid = profile.map(MojangProfiles.Profile::uuid).orElse(null);
+            followUp(token, unlinked(uuid == null ? List.of() : authority.unlink(link -> link.uuid().equals(uuid))));
+        }));
+    }
+
+    private String unlinked(List<IdentitySnapshot.Link> removed) {
+        if (removed.isEmpty()) {
+            return "No linked account matched.";
+        }
+        Set<String> stillLinked = authority.linkedDiscordIds();
+        List<String> names = new ArrayList<>();
+        for (IdentitySnapshot.Link link : removed) {
+            names.add("**" + DiscordText.escape(link.lastName().isEmpty() ? link.uuid().toString() : link.lastName()) + "**");
+            if (!stillLinked.contains(link.discordId())) {
+                verifiedRole("DELETE", link.discordId());
+            }
+        }
+        return "Unlinked " + String.join(", ", names) + ".";
+    }
+
+    private void verifiedRole(String method, String discordId) {
+        Config config = host.config();
+        if (!blank(config.verifiedRoleId)) {
+            call(method, "/guilds/" + config.guildId + "/members/" + discordId + "/roles/" + config.verifiedRoleId, null, result -> {
+            });
         }
     }
 
@@ -439,6 +602,9 @@ public final class DiscordTransport implements Transport {
             return;
         }
         LocalAuthority.Verification result = authority.verify(userId, code, Json.strings(Json.arr(member, "roles")));
+        if (result.outcome() == LocalAuthority.Outcome.LINKED) {
+            verifiedRole("PUT", userId);
+        }
         reply(id, token, switch (result.outcome()) {
             case LINKED -> "Linked to **" + DiscordText.escape(result.name()) + "**. You can join the server now.";
             case INVALID -> "That code is invalid or expired. Join the server again to get a new code.";
@@ -462,6 +628,33 @@ public final class DiscordTransport implements Transport {
         List<String> names = new ArrayList<>();
         players.stream().sorted(String.CASE_INSENSITIVE_ORDER).forEach(name -> names.add(DiscordText.escape(name)));
         return DiscordText.clip("**" + online + "/" + max + "** online: " + String.join(", ", names), DiscordText.LIMIT);
+    }
+
+    private String onlineSummary() {
+        if (status == null) {
+            return "The server status is unknown right now.";
+        }
+        String performance = String.format(Locale.ROOT, "TPS **%.1f** · MSPT **%.1f**",
+                Json.dbl(status, "tps", 0), Json.dbl(status, "mspt", 0));
+        return DiscordText.clip(playerList() + "\n" + performance, DiscordText.LIMIT);
+    }
+
+    private void defer(String id, String token) {
+        JsonObject data = new JsonObject();
+        data.addProperty("flags", EPHEMERAL);
+        JsonObject body = new JsonObject();
+        body.addProperty("type", 5);
+        body.add("data", data);
+        call("POST", "/interactions/" + id + "/" + token + "/callback", body, result -> {
+        });
+    }
+
+    private void followUp(String token, String content) {
+        if (applicationId == null) {
+            return;
+        }
+        call("PATCH", "/webhooks/" + applicationId + "/" + token + "/messages/@original", messageBody(content), result -> {
+        });
     }
 
     private void reply(String id, String token, String content, boolean ephemeral) {
@@ -586,7 +779,8 @@ public final class DiscordTransport implements Transport {
         String content = DiscordText.clip(DiscordText.escape(text), DiscordText.LIMIT);
         Config config = host.config();
         if (!blank(config.webhookUrl)) {
-            track(rest.webhook(config.webhookUrl, rank.isEmpty() ? name : rank + " " + name, content), "webhook chat");
+            track(rest.webhook(config.webhookUrl, rank.isEmpty() ? name : rank + " " + name,
+                    avatarUrl(Json.str(d, "uuid"), config.avatarStyle), content), "webhook chat");
         } else if (!blank(config.channelId)) {
             String prefix = (rank.isEmpty() ? "" : "[" + DiscordText.escape(rank.substring(1, rank.length() - 1)) + "] ") + "**" + DiscordText.escape(name) + "**: ";
             postMessage(config.channelId, DiscordText.clip(prefix + DiscordText.escape(text), DiscordText.LIMIT));
@@ -603,7 +797,8 @@ public final class DiscordTransport implements Transport {
         if (!blank(config.channelId)) {
             postMessage(config.channelId, content);
         } else if (!blank(config.webhookUrl)) {
-            track(rest.webhook(config.webhookUrl, blank(config.displayName) ? "Server" : config.displayName, content), "webhook event");
+            track(rest.webhook(config.webhookUrl, blank(config.displayName) ? "Server" : config.displayName, null, content),
+                    "webhook event");
         }
     }
 
@@ -617,6 +812,19 @@ public final class DiscordTransport implements Transport {
             String path = "/channels/" + config.consoleChannelId + "/messages";
             consoleTail = track(consoleTail.handle((ok, error) -> null)
                     .thenCompose(ignored -> rest.request("POST", path, body)), "console");
+        }
+    }
+
+    /** Null for the console sender or a malformed UUID, so Discord keeps the webhook's own avatar. */
+    static String avatarUrl(String uuid, String style) {
+        if (uuid == null || NIL_UUID.equals(uuid)) {
+            return null;
+        }
+        try {
+            String id = UUID.fromString(uuid).toString().replace("-", "");
+            return (Config.AVATAR_2D.equals(style) ? "https://mc-heads.net/avatar/" : "https://mc-heads.net/head/") + id + "/128";
+        } catch (IllegalArgumentException e) {
+            return null;
         }
     }
 
@@ -642,7 +850,8 @@ public final class DiscordTransport implements Transport {
         if (rest == null) {
             return;
         }
-        String label = method + " " + (path.startsWith("/interactions/") ? "/interactions/{id}/callback" : path.replaceFirst("\\?.*", ""));
+        String label = method + " " + (path.startsWith("/interactions/") ? "/interactions/{id}/callback"
+                : path.startsWith("/webhooks/") ? "/webhooks/{id}/{token}/messages/@original" : path.replaceFirst("\\?.*", ""));
         track(rest.request(method, path, body), label).thenAccept(result -> post(() -> onSuccess.accept(result)));
     }
 
@@ -705,8 +914,8 @@ public final class DiscordTransport implements Transport {
             }
 
             @Override
-            public CompletableFuture<JsonElement> webhook(String url, String username, String content) {
-                return client.webhook(url, username, content);
+            public CompletableFuture<JsonElement> webhook(String url, String username, String avatarUrl, String content) {
+                return client.webhook(url, username, avatarUrl, content);
             }
 
             @Override

@@ -29,6 +29,7 @@ final class Commands {
                 .requires(Commands::isOperator)
                 .then(net.minecraft.commands.Commands.literal("status").executes(Commands::status))
                 .then(net.minecraft.commands.Commands.literal("reload").executes(Commands::reload)));
+        dispatcher.register(net.minecraft.commands.Commands.literal("discord").executes(Commands::discord));
         dispatcher.register(net.minecraft.commands.Commands.literal("verify")
                 .executes(Commands::verify)
                 .then(net.minecraft.commands.Commands.literal("info").executes(Commands::verify)));
@@ -114,6 +115,19 @@ final class Commands {
         }
         reply(context, message.toString(), false);
         return 0;
+    }
+
+    private static int discord(CommandContext<CommandSourceStack> context) {
+        Bridge bridge = RuntimeBridge.bridge();
+        if (bridge == null) {
+            return fail(context, DISABLED);
+        }
+        String invite = bridge.invite();
+        if (invite == null || invite.isBlank()) {
+            return fail(context, "No Discord invite is configured.");
+        }
+        context.getSource().sendSuccess(() -> ChatFormat.invite(invite.strip()), false);
+        return 1;
     }
 
     private static boolean isOperator(CommandSourceStack source) {

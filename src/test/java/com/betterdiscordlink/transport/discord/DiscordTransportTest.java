@@ -8,10 +8,12 @@ import com.google.gson.JsonParser;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Random;
 import java.util.Set;
 import java.util.UUID;
@@ -31,6 +33,8 @@ class DiscordTransportTest {
     private static final String APP = "100000000000000004";
     private static final String BOT = "100000000000000005";
     private static final String ALICE = "111111111111111111";
+    private static final String BOB = "222222222222222222";
+    private static final String VERIFIED = "100000000000000006";
     private static final UUID STEVE = UUID.fromString("00000000-0000-0000-0000-000000000001");
 
     record Call(String method, String path, JsonElement body) {
@@ -53,8 +57,8 @@ class DiscordTransportTest {
         }
 
         @Override
-        public CompletableFuture<JsonElement> webhook(String url, String username, String content) {
-            webhooks.add(new String[]{url, username, content});
+        public CompletableFuture<JsonElement> webhook(String url, String username, String avatarUrl, String content) {
+            webhooks.add(new String[]{url, username, content, avatarUrl});
             return CompletableFuture.completedFuture(JsonNull.INSTANCE);
         }
 
@@ -88,7 +92,29 @@ class DiscordTransportTest {
         }
     }
 
+    static final class FakeProfiles implements DiscordTransport.Profiles {
+        final Map<String, MojangProfiles.Profile> known = new HashMap<>();
+        final List<String> lookups = new ArrayList<>();
+        boolean failing;
+        boolean closed;
+
+        @Override
+        public CompletableFuture<Optional<MojangProfiles.Profile>> lookup(String name) {
+            lookups.add(name);
+            if (failing) {
+                return CompletableFuture.failedFuture(new IOException("offline"));
+            }
+            return CompletableFuture.completedFuture(Optional.ofNullable(known.get(name.toLowerCase())));
+        }
+
+        @Override
+        public void close() {
+            closed = true;
+        }
+    }
+
     private FakeHost host;
+    private FakeProfiles profiles;
     private FakeRest rest;
     private FakeSocket socket;
     private DiscordTransport transport;
@@ -104,6 +130,7 @@ class DiscordTransportTest {
         host.config.serverId = "atm10";
         host.config.displayName = "ATM10";
         rest = new FakeRest();
+        profiles = new FakeProfiles();
         socket = new FakeSocket();
         transport = create();
     }
@@ -112,7 +139,7 @@ class DiscordTransportTest {
         return new DiscordTransport(host, () -> rest, dispatch -> {
             socket.dispatch = dispatch;
             return socket;
-        }, Runnable::run, new Random(3), System::currentTimeMillis);
+        }, Runnable::run, new Random(3), System::currentTimeMillis, () -> profiles);
     }
 
     @Test
@@ -267,6 +294,7 @@ class DiscordTransportTest {
         assertEquals(1, rest.webhooks.size());
         assertEquals("[Owner] Steve", rest.webhooks.get(0)[1]);
         assertEquals("yo", rest.webhooks.get(0)[2]);
+        assertEquals("https://mc-heads.net/head/00000000000000000000000000000001/128", rest.webhooks.get(0)[3]);
     }
 
     @Test
@@ -363,6 +391,140 @@ class DiscordTransportTest {
         assertTrue(socket.closed);
         assertTrue(rest.closed);
         assertFalse(transport.send("state.resync", new JsonObject()));
+    }
+
+    @Test
+    void avatarStyleSelectsIsometricHeadOrFlatFace() {
+        String uuid = STEVE.toString();
+        assertEquals("https://mc-heads.net/head/00000000000000000000000000000001/128", DiscordTransport.avatarUrl(uuid, "3d"));
+        assertEquals("https://mc-heads.net/avatar/00000000000000000000000000000001/128", DiscordTransport.avatarUrl(uuid, "2d"));
+        assertNull(DiscordTransport.avatarUrl("00000000-0000-0000-0000-000000000000", "3d"));
+        assertNull(DiscordTransport.avatarUrl("not-a-uuid", "3d"));
+
+        host.config.webhookUrl = "https://discord.com/api/webhooks/1/abc";
+        host.config.avatarStyle = "2d";
+        transport.start();
+        transport.send("chat.minecraft", chat("yo"));
+        assertEquals("https://mc-heads.net/avatar/00000000000000000000000000000001/128", rest.webhooks.get(0)[3]);
+    }
+
+    @Test
+    void registersOnlineAndStaffCommands() {
+        transport.start();
+        ready();
+        JsonArray commands = rest.to("/applications/").get(0).body().getAsJsonArray();
+        List<String> names = new ArrayList<>();
+        commands.forEach(c -> names.add(c.getAsJsonObject().get("name").getAsString()));
+        assertEquals(List.of("verify", "list", "online", "staff-verify", "staff-unverify"), names);
+        assertEquals("32", commands.get(3).getAsJsonObject().get("default_member_permissions").getAsString());
+    }
+
+    @Test
+    void onlineShowsPlayersAndPerformance() {
+        transport.start();
+        ready();
+        JsonObject status = JsonParser.parseString(
+                "{\"online\":2,\"max\":20,\"players\":[\"Steve\",\"alex\"],\"tps\":19.8,\"mspt\":12.3}").getAsJsonObject();
+        transport.send("server.status", status);
+        socket.fire("INTERACTION_CREATE", interaction("online", null));
+        String text = content(rest.to("/interactions/").get(0));
+        assertTrue(text.contains("**2/20** online: alex, Steve"), text);
+        assertTrue(text.contains("TPS **19.8**") && text.contains("MSPT **12.3**"), text);
+    }
+
+    @Test
+    void verifyGrantsConfiguredVerifiedRole() {
+        host.config.verifiedRoleId = VERIFIED;
+        transport.start();
+        ready();
+        linkSteve();
+        Call grant = rest.to("/guilds/" + GUILD + "/members/" + ALICE + "/roles/").get(0);
+        assertEquals("PUT", grant.method());
+        assertEquals("/guilds/" + GUILD + "/members/" + ALICE + "/roles/" + VERIFIED, grant.path());
+    }
+
+    @Test
+    void staffCommandsRejectRegularMembers() {
+        transport.start();
+        ready();
+        socket.fire("INTERACTION_CREATE", staffInteraction("staff-verify", "0", "[]", "Steve", BOB));
+        assertTrue(content(rest.to("/interactions/").get(0)).contains("staff"));
+        assertTrue(profiles.lookups.isEmpty());
+        assertTrue(host.of("state.delta").isEmpty());
+    }
+
+    @Test
+    void staffVerifyResolvesMojangProfileLinksAndGrantsRole() {
+        host.config.verifiedRoleId = VERIFIED;
+        host.config.staffRoleIds = List.of("77");
+        profiles.known.put("steve", new MojangProfiles.Profile(STEVE, "Steve"));
+        transport.start();
+        ready();
+        socket.fire("INTERACTION_CREATE", staffInteraction("staff-verify", "0", "[\"77\"]", "steve", BOB));
+
+        Call deferred = rest.to("/interactions/").get(0);
+        assertEquals(5, deferred.body().getAsJsonObject().get("type").getAsInt());
+        assertEquals(List.of("steve"), profiles.lookups);
+        var link = host.snapshot.links().get(STEVE);
+        assertNotNull(link);
+        assertEquals(BOB, link.discordId());
+        assertEquals("Steve", link.lastName());
+        assertEquals(Set.of("5"), link.roles());
+        Call followUp = rest.to("/webhooks/").get(0);
+        assertEquals("PATCH", followUp.method());
+        assertEquals("/webhooks/" + APP + "/tok/messages/@original", followUp.path());
+        assertTrue(content(followUp).contains("Linked **Steve**"));
+        assertEquals("PUT", rest.to("/guilds/" + GUILD + "/members/" + BOB + "/roles/" + VERIFIED).get(0).method());
+    }
+
+    @Test
+    void staffVerifyReportsUnknownPlayerAndMojangOutage() {
+        transport.start();
+        ready();
+        socket.fire("INTERACTION_CREATE", staffInteraction("staff-verify", "8", "[]", "Nobody", BOB));
+        assertTrue(content(rest.to("/webhooks/").get(0)).contains("No Minecraft account"));
+        profiles.failing = true;
+        socket.fire("INTERACTION_CREATE", staffInteraction("staff-verify", "8", "[]", "Steve", BOB));
+        assertTrue(content(rest.to("/webhooks/").get(1)).contains("Could not reach Mojang"));
+        socket.fire("INTERACTION_CREATE", staffInteraction("staff-verify", "8", "[]", "bad name!", BOB));
+        assertEquals(2, profiles.lookups.size());
+        assertTrue(host.snapshot.links().isEmpty());
+    }
+
+    @Test
+    void staffUnverifyRemovesLinkAndVerifiedRole() {
+        host.config.verifiedRoleId = VERIFIED;
+        transport.start();
+        ready();
+        linkSteve();
+        socket.fire("INTERACTION_CREATE", staffInteraction("staff-unverify", "32", "[]", "steve", null));
+        assertNull(host.snapshot.links().get(STEVE));
+        assertEquals("link_remove", host.last("state.delta").get("kind").getAsString());
+        assertTrue(content(rest.to("/interactions/").get(rest.to("/interactions/").size() - 1)).contains("Unlinked **Steve**"));
+        List<Call> role = rest.to("/guilds/" + GUILD + "/members/" + ALICE + "/roles/" + VERIFIED);
+        assertEquals(List.of("PUT", "DELETE"), role.stream().map(Call::method).toList());
+        assertTrue(profiles.lookups.isEmpty());
+    }
+
+    @Test
+    void closeStopsProfileLookups() {
+        transport.start();
+        transport.close();
+        assertTrue(profiles.closed);
+    }
+
+    private static String staffInteraction(String name, String permissions, String roles, String minecraft, String user) {
+        List<String> options = new ArrayList<>();
+        if (minecraft != null) {
+            options.add("{\"name\":\"minecraft\",\"type\":3,\"value\":\"" + minecraft + "\"}");
+        }
+        if (user != null) {
+            options.add("{\"name\":\"user\",\"type\":6,\"value\":\"" + user + "\"}");
+        }
+        String resolved = user == null ? "" : ",\"resolved\":{\"members\":{\"" + user + "\":{\"roles\":[\"5\"]}}}";
+        return "{\"id\":\"901\",\"token\":\"tok\",\"type\":2,\"guild_id\":\"" + GUILD + "\",\"member\":{\"permissions\":\""
+                + permissions + "\",\"roles\":" + roles + ",\"user\":{\"id\":\"" + ALICE + "\",\"username\":\"alice\"}},"
+                + "\"data\":{\"name\":\"" + name + "\",\"options\":[" + String.join(",", options) + "]" + resolved + "}}";
     }
 
     private void linkSteve() {

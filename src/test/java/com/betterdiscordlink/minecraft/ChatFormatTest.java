@@ -113,6 +113,17 @@ class ChatFormatTest {
         assertEquals(TextColor.fromLegacyFormat(ChatFormatting.GOLD), colourOf(line, "★"));
     }
 
+    @Test
+    void discordInviteIsAClickableLink() {
+        var line = ChatFormat.invite("https://discord.gg/abc");
+        assertEquals("Discord: https://discord.gg/abc", line.getString());
+        String url = line.visit((style, content) -> content.equals("https://discord.gg/abc")
+                ? Optional.ofNullable(ChatFormat.clickUrl(style)) : Optional.empty(), Style.EMPTY).orElse(null);
+        assertEquals("https://discord.gg/abc", url);
+        assertTrue(hasHover(line, "https://discord.gg/abc"));
+        assertNull(ChatFormat.clickUrl(Style.EMPTY));
+    }
+
     private static com.google.gson.JsonObject remote(String rank) {
         var data = new com.google.gson.JsonObject();
         data.addProperty("sourceLabel", "A");

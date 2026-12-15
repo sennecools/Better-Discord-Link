@@ -104,7 +104,7 @@ public final class DiscordRest implements AutoCloseable {
         return enqueue(route, api.toString() + path, withSafeMentions(route, body));
     }
 
-    public CompletableFuture<JsonElement> webhook(String url, String username, String content) {
+    public CompletableFuture<JsonElement> webhook(String url, String username, String avatarUrl, String content) {
         Matcher webhook;
         String thread = null;
         try {
@@ -130,6 +130,7 @@ public final class DiscordRest implements AutoCloseable {
         JsonObject body = new JsonObject();
         String name = webhookName(username);
         if (!name.isEmpty()) body.addProperty("username", name);
+        if (avatarUrl != null && avatarUrl.startsWith("https://")) body.addProperty("avatar_url", avatarUrl);
         body.addProperty("content", text);
         body.add("allowed_mentions", noMentions());
         String path = "/webhooks/" + webhook.group(1) + "/" + webhook.group(2) + "?wait=true" + (thread == null ? "" : "&thread_id=" + thread);
