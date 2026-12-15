@@ -698,10 +698,20 @@ public final class DiscordTransport implements Transport {
         roles.forEach((id, role) -> roleNames.put(id, role.name()));
         String text = DiscordText.render(Json.str(d, "content"), users, roleNames, channels);
         JsonArray attachments = new JsonArray();
+        JsonArray attachmentLinks = new JsonArray();
         for (JsonElement attachment : Json.arr(d, "attachments")) {
-            String name = attachment.isJsonObject() ? Json.str(attachment.getAsJsonObject(), "filename") : null;
-            if (name != null) {
-                attachments.add(name);
+            JsonObject file = attachment.isJsonObject() ? attachment.getAsJsonObject() : null;
+            String name = file == null ? null : Json.str(file, "filename");
+            if (name == null) {
+                continue;
+            }
+            attachments.add(name);
+            String url = Json.str(file, "url");
+            if (url != null && (url.startsWith("https://") || url.startsWith("http://"))) {
+                JsonObject link = new JsonObject();
+                link.addProperty("name", name);
+                link.addProperty("url", url);
+                attachmentLinks.add(link);
             }
         }
         if (text.isEmpty() && attachments.isEmpty()) {
@@ -733,6 +743,7 @@ public final class DiscordTransport implements Transport {
         out.addProperty("text", text);
         out.addProperty("channelName", channels.getOrDefault(config.channelId, ""));
         out.add("attachments", attachments);
+        out.add("attachmentLinks", attachmentLinks);
         reply(out, Json.obj(d, "referenced_message"), users, roleNames);
         host.receive("chat.discord", out);
     }

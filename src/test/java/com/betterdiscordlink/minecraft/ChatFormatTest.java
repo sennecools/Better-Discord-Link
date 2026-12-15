@@ -39,6 +39,54 @@ class ChatFormatTest {
     }
 
     @Test
+    void attachmentLinksAreClickableWithFilenameAndUrlTooltip() {
+        var data = JsonParser.parseString("""
+                {"author":"Ally","text":"look","attachmentLinks":[{"name":"image.png","url":"https://cdn.example.com/a/image.png?x=1"}],"attachments":["ignored.png"]}
+                """).getAsJsonObject();
+        var line = ChatFormat.discord(data);
+        assertEquals("[Discord] Ally: look [image.png]", line.getString());
+        assertEquals(TextColor.fromLegacyFormat(ChatFormatting.AQUA), colourOf(line, "[image.png]"));
+        assertEquals("https://cdn.example.com/a/image.png?x=1", clickOf(line, "[image.png]"));
+        assertEquals("Open image.png\nhttps://cdn.example.com/a/image.png?x=1", hoverOf(line, "[image.png]"));
+    }
+
+    @Test
+    void plainStringAttachmentsStayUnclickable() {
+        var line = ChatFormat.discord(JsonParser.parseString("""
+                {"author":"Ally","text":"hi","attachments":["image.png"]}
+                """).getAsJsonObject());
+        assertEquals(TextColor.fromLegacyFormat(ChatFormatting.DARK_GRAY), colourOf(line, " [image.png]"));
+        assertNull(clickOf(line, " [image.png]"));
+    }
+
+    @Test
+    void attachmentObjectsWithoutAnHttpUrlRenderPlain() {
+        var line = ChatFormat.discord(JsonParser.parseString("""
+                {"author":"Ally","text":"hi","attachments":[{"name":"evil.png","url":"javascript:alert(1)"},{"name":"passwd","url":"file:///etc/passwd"},{"name":"nohost","url":"https:///x"}]}
+                """).getAsJsonObject());
+        assertEquals("[Discord] Ally: hi [evil.png] [passwd] [nohost]", line.getString());
+        for (var name : new String[] {" [evil.png]", " [passwd]", " [nohost]"}) {
+            assertEquals(TextColor.fromLegacyFormat(ChatFormatting.DARK_GRAY), colourOf(line, name));
+            assertNull(clickOf(line, name));
+        }
+    }
+
+    @Test
+    void linksInMessageTextAreClickableWithoutTrailingPunctuation() {
+        var line = ChatFormat.discord(JsonParser.parseString("""
+                {"author":"Ally","text":"see https://example.com/a_(b), and (http://x.org/p). ok!"}
+                """).getAsJsonObject());
+        assertEquals("[Discord] Ally: see https://example.com/a_(b), and (http://x.org/p). ok!", line.getString());
+        assertEquals("https://example.com/a_(b)", clickOf(line, "https://example.com/a_(b)"));
+        assertEquals("http://x.org/p", clickOf(line, "http://x.org/p"));
+        assertEquals(TextColor.fromLegacyFormat(ChatFormatting.AQUA), colourOf(line, "http://x.org/p"));
+        assertEquals("Open link", hoverOf(line, "http://x.org/p"));
+        assertEquals(TextColor.fromLegacyFormat(ChatFormatting.WHITE), colourOf(line, "see "));
+        assertEquals(TextColor.fromLegacyFormat(ChatFormatting.WHITE), colourOf(line, "). ok!"));
+        assertNull(clickOf(line, "see "));
+    }
+
+    @Test
     void discordReplyStacksQuotedHeaderAboveTheMessage() {
         var data = JsonParser.parseString("""
                 {"author":"SenNerd","roleColor":"#ff5555","text":"replying in discord","replyToAuthor":"[All of Create] [Owner] senne1009","replyToText":"is this fixed?"}
@@ -185,6 +233,11 @@ class ChatFormatTest {
     private static String hoverOf(Component line, String text) {
         return line.visit((style, content) -> content.equals(text) ? Optional.of(Optional.ofNullable(ChatFormat.hoverText(style))) : Optional.empty(),
                 Style.EMPTY).flatMap(h -> h).orElse(null);
+    }
+
+    private static String clickOf(Component line, String text) {
+        return line.visit((style, content) -> content.equals(text) ? Optional.of(Optional.ofNullable(ChatFormat.clickUrl(style))) : Optional.empty(),
+                Style.EMPTY).flatMap(c -> c).orElse(null);
     }
 
     private static boolean italicOf(Component line, String text) {

@@ -5,6 +5,8 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonPrimitive;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import net.minecraft.ChatFormatting;
 import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.Component;
@@ -18,6 +20,9 @@ final class ChatFormat {
     private static final int MAX_LABEL = 64;
     private static final int MAX_REPLY = 256;
     private static final int MAX_SNIPPET = 48;
+    private static final int MAX_URL = 2048;
+    private static final String TRAILING = ".,;:!?'\"";
+    private static final Pattern LINK = Pattern.compile("https?://[^\\s<>]+", Pattern.CASE_INSENSITIVE);
     private static final String ELLIPSIS = "...";
 
     private ChatFormat() {
@@ -36,16 +41,101 @@ final class ChatFormat {
         }
         line.append(Component.literal("[Discord] ").withStyle(ChatFormatting.BLUE)).append(name)
                 .append(Component.literal(": ").withStyle(ChatFormatting.GRAY))
-                .append(Component.literal(clean(string(data, "text"), MAX_TEXT)).withStyle(ChatFormatting.WHITE));
-        JsonElement attachments = data.get("attachments");
-        if (attachments instanceof JsonArray array) {
-            for (JsonElement attachment : array) {
-                if (attachment instanceof JsonPrimitive primitive && primitive.isString()) {
-                    line.append(Component.literal(" [" + clean(primitive.getAsString(), MAX_LABEL) + "]").withStyle(ChatFormatting.DARK_GRAY));
-                }
+                .append(linkified(clean(string(data, "text"), MAX_TEXT)));
+        appendAttachments(line, data);
+        return line;
+    }
+
+    private static void appendAttachments(MutableComponent line, JsonObject data) {
+        JsonElement links = data.get("attachmentLinks");
+        JsonElement source = links instanceof JsonArray array && !array.isEmpty() ? links : data.get("attachments");
+        if (!(source instanceof JsonArray array)) {
+            return;
+        }
+        for (JsonElement attachment : array) {
+            String name;
+            String url = null;
+            if (attachment instanceof JsonObject object) {
+                name = string(object, "name");
+                url = safeUrl(string(object, "url"));
+            } else if (attachment instanceof JsonPrimitive primitive && primitive.isString()) {
+                name = primitive.getAsString();
+            } else {
+                continue;
+            }
+            name = clean(name, MAX_LABEL);
+            if (url == null) {
+                line.append(Component.literal(" [" + name + "]").withStyle(ChatFormatting.DARK_GRAY));
+                continue;
+            }
+            String target = url;
+            String label = name.isEmpty() ? "attachment" : name;
+            MutableComponent link = Component.literal("[" + label + "]").withStyle(style -> hover(
+                    openUrl(style, target).withColor(ChatFormatting.AQUA).withUnderlined(true),
+                    Component.literal("Open " + label + "\n" + target)));
+            line.append(Component.literal(" ")).append(link);
+        }
+    }
+
+    /** The text with every http(s) link as a clickable aqua segment and the rest white. */
+    private static MutableComponent linkified(String text) {
+        MutableComponent out = Component.empty();
+        Matcher matcher = LINK.matcher(text);
+        int last = 0;
+        while (matcher.find()) {
+            String url = trimLink(matcher.group());
+            String valid = safeUrl(url);
+            if (valid == null) {
+                continue;
+            }
+            if (matcher.start() > last) {
+                out.append(Component.literal(text.substring(last, matcher.start())).withStyle(ChatFormatting.WHITE));
+            }
+            out.append(Component.literal(url).withStyle(style -> hover(
+                    openUrl(style, valid).withColor(ChatFormatting.AQUA).withUnderlined(true), Component.literal("Open link"))));
+            last = matcher.start() + url.length();
+        }
+        if (last < text.length()) {
+            out.append(Component.literal(text.substring(last)).withStyle(ChatFormatting.WHITE));
+        }
+        return out;
+    }
+
+    private static String trimLink(String url) {
+        int end = url.length();
+        while (end > 0) {
+            char c = url.charAt(end - 1);
+            if (TRAILING.indexOf(c) >= 0 || c == ')' && balance(url, end, '(', ')') < 0 || c == ']' && balance(url, end, '[', ']') < 0) {
+                end--;
+            } else {
+                break;
             }
         }
-        return line;
+        return url.substring(0, end);
+    }
+
+    private static int balance(String url, int end, char open, char close) {
+        int depth = 0;
+        for (int i = 0; i < end; i++) {
+            char c = url.charAt(i);
+            depth += c == open ? 1 : c == close ? -1 : 0;
+        }
+        return depth;
+    }
+
+    /** The URL when it is a well-formed http(s) link with a host, otherwise null. */
+    private static String safeUrl(String url) {
+        if (url.isEmpty() || url.length() > MAX_URL) {
+            return null;
+        }
+        try {
+            java.net.URI uri = java.net.URI.create(url);
+            String scheme = uri.getScheme();
+            boolean http = "http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme);
+            return http && uri.getHost() != null ? url : null;
+        } catch (IllegalArgumentException e) {
+            return null;
+        }
     }
 
     /** Stacked reply header quoting the replied-to message with a full-text hover; null for a non-reply. */

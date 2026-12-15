@@ -282,6 +282,22 @@ class DiscordTransportTest {
     }
 
     @Test
+    void discordAttachmentsCarryClickableLinksOnlyForHttpUrls() {
+        transport.start();
+        ready();
+        socket.fire("GUILD_CREATE", "{\"id\":\"" + GUILD + "\",\"roles\":[],\"channels\":[{\"id\":\"" + CHANNEL + "\",\"name\":\"mc-chat\"}]}");
+        socket.fire("MESSAGE_CREATE", message("pic", "\"author\":{\"id\":\"" + ALICE + "\",\"username\":\"alice\"}",
+                ",\"attachments\":[{\"filename\":\"a.png\",\"url\":\"https://cdn.discordapp.com/a.png\"},"
+                        + "{\"filename\":\"b.png\",\"url\":\"ftp://x/b.png\"},{\"filename\":\"c.png\"}]"));
+        JsonObject chat = host.last("chat.discord");
+        assertEquals(3, chat.getAsJsonArray("attachments").size());
+        var links = chat.getAsJsonArray("attachmentLinks");
+        assertEquals(1, links.size());
+        assertEquals("a.png", links.get(0).getAsJsonObject().get("name").getAsString());
+        assertEquals("https://cdn.discordapp.com/a.png", links.get(0).getAsJsonObject().get("url").getAsString());
+    }
+
+    @Test
     void minecraftChatUsesWebhookWhenConfiguredOtherwiseBotMessage() {
         transport.start();
         assertTrue(transport.send("chat.minecraft", chat("@everyone **hi**")));
