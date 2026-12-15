@@ -4,6 +4,7 @@ import com.betterdiscordlink.bridge.Bridge;
 import com.betterdiscordlink.bridge.Transport;
 import com.betterdiscordlink.config.Config;
 import com.betterdiscordlink.core.IdentitySnapshot;
+import com.betterdiscordlink.core.RankText;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -31,6 +32,7 @@ import java.util.function.Supplier;
 import java.util.regex.Pattern;
 
 public final class DiscordTransport implements Transport {
+    private static final int REPLY_TEXT_LIMIT = 256;
     static final int POOL_SIZE = 8;
     static final String SESSION = "discord";
     private static final System.Logger LOG = System.getLogger("betterdiscordlink");
@@ -538,7 +540,26 @@ public final class DiscordTransport implements Transport {
         out.addProperty("text", text);
         out.addProperty("channelName", channels.getOrDefault(config.channelId, ""));
         out.add("attachments", attachments);
+        reply(out, Json.obj(d, "referenced_message"), users, roleNames);
         host.receive("chat.discord", out);
+    }
+
+    private void reply(JsonObject out, JsonObject referenced, Map<String, String> users, Map<String, String> roleNames) {
+        JsonObject author = Json.obj(referenced, "author");
+        if (author == null) {
+            return;
+        }
+        for (JsonElement mention : Json.arr(referenced, "mentions")) {
+            if (mention.isJsonObject() && Json.str(mention.getAsJsonObject(), "id") != null) {
+                JsonObject user = mention.getAsJsonObject();
+                users.putIfAbsent(Json.str(user, "id"), displayName(user, Json.obj(user, "member")));
+            }
+        }
+        out.addProperty("replyToAuthor", displayName(author, Json.obj(referenced, "member")));
+        String quoted = DiscordText.render(Json.str(referenced, "content"), users, roleNames, channels);
+        if (!quoted.isEmpty()) {
+            out.addProperty("replyToText", DiscordText.clip(quoted, REPLY_TEXT_LIMIT));
+        }
     }
 
     private static String displayName(JsonObject user, JsonObject member) {
@@ -557,13 +578,17 @@ public final class DiscordTransport implements Transport {
         }
         String name = Json.str(d, "displayName");
         name = DiscordText.plain(blank(name) ? Json.str(d, "name") : name).strip();
-        String rank = DiscordText.plain(Json.str(d, "rank")).strip();
+        String rank = RankText.label(Json.str(d, "rank"));
+        name = RankText.withoutRank(name, rank);
+        if (name.isEmpty()) {
+            name = RankText.plain(Json.str(d, "name"));
+        }
         String content = DiscordText.clip(DiscordText.escape(text), DiscordText.LIMIT);
         Config config = host.config();
         if (!blank(config.webhookUrl)) {
-            track(rest.webhook(config.webhookUrl, rank.isEmpty() ? name : "[" + rank + "] " + name, content), "webhook chat");
+            track(rest.webhook(config.webhookUrl, rank.isEmpty() ? name : rank + " " + name, content), "webhook chat");
         } else if (!blank(config.channelId)) {
-            String prefix = (rank.isEmpty() ? "" : "[" + DiscordText.escape(rank) + "] ") + "**" + DiscordText.escape(name) + "**: ";
+            String prefix = (rank.isEmpty() ? "" : "[" + DiscordText.escape(rank.substring(1, rank.length() - 1)) + "] ") + "**" + DiscordText.escape(name) + "**: ";
             postMessage(config.channelId, DiscordText.clip(prefix + DiscordText.escape(text), DiscordText.LIMIT));
         }
     }

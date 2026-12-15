@@ -84,6 +84,21 @@ class HooksTest {
     }
 
     @Test
+    void decorateKeepsColouredRankAndDropsItFromTheDisplayName() {
+        Stubs.FakeRankManager manager = new Stubs.FakeRankManager();
+        Stubs.RanksApi.manager = manager;
+        manager.playerRanks.add(new Stubs.FakeRank("&c[Owner]"));
+        Hooks hooks = hooks(all(), uuid -> null);
+
+        JsonObject data = new JsonObject();
+        data.addProperty("name", "senne1009");
+        data.addProperty("displayName", "[Owner] senne1009");
+        hooks.decorate(STEVE, null, data);
+        assertEquals("&c[Owner]", data.get("rank").getAsString());
+        assertEquals("senne1009", data.get("displayName").getAsString());
+    }
+
+    @Test
     void decorateCombinesLevelingAndRankFallback() {
         Stubs.LevelingApi.VIEWS.put(STEVE, new Stubs.View(7, "✦"));
         Stubs.FakeRankManager manager = new Stubs.FakeRankManager();

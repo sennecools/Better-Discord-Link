@@ -1,17 +1,21 @@
 package com.betterdiscordlink.minecraft;
 
+import com.betterdiscordlink.core.RankText;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonPrimitive;
 import net.minecraft.ChatFormatting;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.HoverEvent;
 import net.minecraft.network.chat.MutableComponent;
+import net.minecraft.network.chat.Style;
 import net.minecraft.network.chat.TextColor;
 
 final class ChatFormat {
     static final int MAX_TEXT = 1024;
     private static final int MAX_LABEL = 64;
+    private static final int MAX_REPLY = 256;
 
     private ChatFormat() {
     }
@@ -23,6 +27,7 @@ final class ChatFormat {
         TextColor roleColor = color.isEmpty() ? null : TextColor.parseColor(color).result().orElse(null);
         name.withStyle(style -> roleColor == null ? style.withColor(ChatFormatting.WHITE) : style.withColor(roleColor));
         MutableComponent line = Component.literal("[Discord] ").withStyle(ChatFormatting.BLUE).append(name)
+                .append(reply(data))
                 .append(Component.literal(": ").withStyle(ChatFormatting.GRAY))
                 .append(Component.literal(clean(string(data, "text"), MAX_TEXT)).withStyle(ChatFormatting.WHITE));
         JsonElement attachments = data.get("attachments");
@@ -34,6 +39,32 @@ final class ChatFormat {
             }
         }
         return line;
+    }
+
+    /** Inline {@code (replying to X)} marker whose tooltip quotes the replied-to message; empty for a non-reply. */
+    private static Component reply(JsonObject data) {
+        String author = clean(string(data, "replyToAuthor"), MAX_LABEL);
+        if (author.isEmpty()) {
+            return Component.empty();
+        }
+        MutableComponent marker = Component.literal(" (replying to " + author + ")").withStyle(ChatFormatting.GRAY);
+        String tooltip = replyTooltip(data);
+        return tooltip.isEmpty() ? marker : marker.withStyle(style -> hover(style, Component.literal(tooltip)));
+    }
+
+    /** Tooltip text quoting the replied-to message, empty when the reply carries no quoted text. */
+    static String replyTooltip(JsonObject data) {
+        String author = clean(string(data, "replyToAuthor"), MAX_LABEL);
+        String quoted = clean(string(data, "replyToText"), MAX_REPLY);
+        return author.isEmpty() || quoted.isEmpty() ? "" : "Replying to " + author + ": " + quoted;
+    }
+
+    private static Style hover(Style style, Component tooltip) {
+        //? if >=1.21.5 {
+        /*return style.withHoverEvent(new HoverEvent.ShowText(tooltip));
+        *///?} else {
+        return style.withHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT, tooltip));
+        //?}
     }
 
     static Component remote(JsonObject data) {
@@ -50,19 +81,96 @@ final class ChatFormat {
 
     private static Component player(String label, JsonObject data, ChatFormatting labelColor) {
         MutableComponent line = Component.literal("[" + label + "] ").withStyle(labelColor);
-        String star = clean(string(data, "starIcon"), 8);
+        Style prefix = Style.EMPTY.withColor(ChatFormatting.YELLOW);
+        MutableComponent star = legacy(string(data, "starIcon"), prefix, 8);
         String level = data.get("level") instanceof JsonPrimitive primitive && primitive.isNumber()
                 ? Long.toString(primitive.getAsLong()) : "";
-        if (!star.isEmpty() || !level.isEmpty()) {
-            line.append(Component.literal(star + level + " ").withStyle(ChatFormatting.YELLOW));
+        if (!star.getString().isEmpty() || !level.isEmpty()) {
+            line.append(star).append(Component.literal(level + " ").withStyle(prefix));
         }
-        String rank = clean(string(data, "rank"), MAX_LABEL);
-        if (!rank.isEmpty()) {
-            line.append(Component.literal("[" + rank + "] ").withStyle(ChatFormatting.AQUA));
+        Component rank = rank(string(data, "rank"));
+        if (rank != null) {
+            line.append(rank).append(Component.literal(" "));
         }
         return line.append(Component.literal(clean(string(data, "name"), MAX_LABEL)).withStyle(ChatFormatting.WHITE))
                 .append(Component.literal(": ").withStyle(ChatFormatting.GRAY))
                 .append(Component.literal(clean(string(data, "text"), MAX_TEXT)).withStyle(ChatFormatting.WHITE));
+    }
+
+    /** The rank as {@code [Rank]} keeping its colour codes (aqua when it has none); null when blank. */
+    static Component rank(String raw) {
+        Style base = Style.EMPTY.withColor(ChatFormatting.AQUA);
+        MutableComponent parsed = legacy(raw, base, MAX_LABEL);
+        String plain = parsed.getString().strip();
+        if (plain.isEmpty()) {
+            return null;
+        }
+        if (RankText.bracketed(plain)) {
+            return parsed;
+        }
+        return Component.literal("[").withStyle(base).append(parsed).append(Component.literal("]").withStyle(base));
+    }
+
+    /** Parses legacy {@code &}/{@code §} colour, format and {@code &#RRGGBB} hex codes into styled siblings. */
+    static MutableComponent legacy(String raw, Style base, int limit) {
+        MutableComponent out = Component.empty();
+        StringBuilder run = new StringBuilder();
+        Style style = base;
+        int visible = 0;
+        for (int i = 0; i < raw.length() && visible < limit; i++) {
+            char c = raw.charAt(i);
+            if ((c == '&' || c == '§') && i + 1 < raw.length()) {
+                Style next = code(raw, i, base, style);
+                if (next != null) {
+                    flush(out, run, style);
+                    style = next;
+                    i += codeLength(raw, i) - 1;
+                    continue;
+                }
+            }
+            if (c == '\n' || c == '\t') {
+                c = ' ';
+            } else if (Character.isISOControl(c)) {
+                continue;
+            }
+            run.append(c);
+            visible++;
+        }
+        flush(out, run, style);
+        return out;
+    }
+
+    private static void flush(MutableComponent out, StringBuilder run, Style style) {
+        if (!run.isEmpty()) {
+            out.append(Component.literal(run.toString()).withStyle(style));
+            run.setLength(0);
+        }
+    }
+
+    private static int codeLength(String raw, int at) {
+        return raw.charAt(at + 1) == '#' ? 8 : 2;
+    }
+
+    private static Style code(String raw, int at, Style base, Style current) {
+        char key = raw.charAt(at + 1);
+        if (key == '#') {
+            if (at + 8 > raw.length()) {
+                return null;
+            }
+            try {
+                return current.withColor(TextColor.fromRgb(Integer.parseInt(raw.substring(at + 2, at + 8), 16)));
+            } catch (NumberFormatException e) {
+                return null;
+            }
+        }
+        if (Character.toLowerCase(key) == 'r') {
+            return base;
+        }
+        ChatFormatting format = ChatFormatting.getByCode(Character.toLowerCase(key));
+        if (format == null || format == ChatFormatting.RESET) {
+            return null;
+        }
+        return format.isColor() ? Style.EMPTY.withColor(format) : current.applyFormat(format);
     }
 
     static String string(JsonObject data, String key) {

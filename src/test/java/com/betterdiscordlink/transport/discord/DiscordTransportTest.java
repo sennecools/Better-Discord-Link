@@ -235,6 +235,26 @@ class DiscordTransportTest {
     }
 
     @Test
+    void discordRepliesCarryTheReferencedAuthorAndText() {
+        transport.start();
+        ready();
+        socket.fire("GUILD_CREATE", "{\"id\":\"" + GUILD + "\",\"roles\":[],\"channels\":[{\"id\":\"" + CHANNEL + "\",\"name\":\"mc-chat\"}]}");
+        socket.fire("MESSAGE_CREATE", message("yes!", "\"author\":{\"id\":\"" + ALICE + "\",\"username\":\"alice\"}",
+                ",\"referenced_message\":{\"id\":\"0\",\"content\":\"is **this** fixed <@" + ALICE + ">?\","
+                        + "\"author\":{\"id\":\"8\",\"username\":\"senne1009\",\"global_name\":\"Senne\"},"
+                        + "\"mentions\":[{\"id\":\"" + ALICE + "\",\"username\":\"alice\"}]}"));
+        JsonObject reply = host.last("chat.discord");
+        assertEquals("Senne", reply.get("replyToAuthor").getAsString());
+        assertEquals("is **this** fixed @alice?", reply.get("replyToText").getAsString());
+
+        socket.fire("MESSAGE_CREATE", message("plain", "\"author\":{\"id\":\"" + ALICE + "\",\"username\":\"alice\"}",
+                ",\"referenced_message\":null"));
+        JsonObject plain = host.last("chat.discord");
+        assertFalse(plain.has("replyToAuthor"));
+        assertFalse(plain.has("replyToText"));
+    }
+
+    @Test
     void minecraftChatUsesWebhookWhenConfiguredOtherwiseBotMessage() {
         transport.start();
         assertTrue(transport.send("chat.minecraft", chat("@everyone **hi**")));
@@ -247,6 +267,36 @@ class DiscordTransportTest {
         assertEquals(1, rest.webhooks.size());
         assertEquals("[Owner] Steve", rest.webhooks.get(0)[1]);
         assertEquals("yo", rest.webhooks.get(0)[2]);
+    }
+
+    @Test
+    void relaysColouredRankAndFtbDisplayNameWithoutDuplicates() {
+        transport.start();
+        JsonObject data = chat("yo");
+        data.addProperty("rank", "&c[Owner]");
+        data.addProperty("displayName", "[Owner] Steve");
+        host.config.webhookUrl = "https://discord.com/api/webhooks/1/abc";
+        transport.send("chat.minecraft", data);
+        assertEquals("[Owner] Steve", rest.webhooks.get(0)[1]);
+
+        data.addProperty("rank", "§cOwner");
+        data.addProperty("displayName", "&7Steve");
+        transport.send("chat.minecraft", data);
+        assertEquals("[Owner] Steve", rest.webhooks.get(1)[1]);
+
+        data.addProperty("rank", "&#ff8800[Owner]");
+        transport.send("chat.minecraft", data);
+        assertEquals("[Owner] Steve", rest.webhooks.get(2)[1]);
+    }
+
+    @Test
+    void channelRelayNeverShowsRawCodesOrDoubleBrackets() {
+        JsonObject data = chat("yo");
+        data.addProperty("rank", "&c[Owner]");
+        data.addProperty("displayName", "[Owner] Steve");
+        transport.start();
+        transport.send("chat.minecraft", data);
+        assertEquals("[Owner] **Steve**: yo", content(rest.to("/channels/" + CHANNEL + "/messages").get(0)));
     }
 
     @Test

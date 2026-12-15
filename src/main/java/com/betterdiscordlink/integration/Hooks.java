@@ -1,7 +1,9 @@
 package com.betterdiscordlink.integration;
 
+import com.betterdiscordlink.core.RankText;
 import com.betterdiscordlink.core.RoleReconciler;
 import com.google.gson.JsonObject;
+import com.google.gson.JsonPrimitive;
 import com.mojang.authlib.GameProfile;
 import java.util.List;
 import java.util.Set;
@@ -94,8 +96,21 @@ final class Hooks implements RoleReconciler.Provider {
             rank = luckPerms.primaryGroup(uuid);
         }
         if (rank != null && !rank.isBlank()) {
-            data.addProperty("rank", rank);
+            data.addProperty("rank", rank.strip());
+            dropRankFromDisplayName(data, rank);
         }
+    }
+
+    /** FTB Ranks name_format puts the rank into the display name; the wire carries it only in {@code rank}. */
+    private static void dropRankFromDisplayName(JsonObject data, String rank) {
+        if (!(data.get("displayName") instanceof JsonPrimitive shown) || !shown.isString()) {
+            return;
+        }
+        String bare = RankText.withoutRank(shown.getAsString(), rank);
+        if (bare.isEmpty() && data.get("name") instanceof JsonPrimitive name && name.isString()) {
+            bare = name.getAsString();
+        }
+        data.addProperty("displayName", bare);
     }
 
     void close() {
