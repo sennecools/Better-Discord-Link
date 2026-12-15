@@ -1,0 +1,19 @@
+{
+  "v": 1,
+  "type": "chat.remote",
+  "id": "00000013-0000-4000-8000-000000000019",
+  "origin": "hub",
+  "session": "2b7e1516-28ae-4d2a-a6f7-15880928aa01",
+  "seq": 12,
+  "ts": 1797330000141,
+  "data": {
+    "sourceServer": "survival",
+    "sourceLabel": "Survival",
+    "uuid": "853c80ef-3c37-49fd-aa49-938b674adae6",
+    "name": "Alex",
+    "level": 12,
+    "starIcon": "★",
+    "rank": "Member",
+    "text": "Hello!"
+  }
+}

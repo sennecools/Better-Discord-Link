@@ -1,0 +1,16 @@
+{
+  "v": 1,
+  "type": "state.delta",
+  "id": "0000000c-0000-4000-8000-000000000012",
+  "origin": "hub",
+  "session": "2b7e1516-28ae-4d2a-a6f7-15880928aa01",
+  "seq": 9,
+  "ts": 1797330000134,
+  "data": {
+    "revision": 46,
+    "prevRevision": 45,
+    "kind": "link_remove",
+    "uuid": "069a79f4-44e9-4726-a5be-fca90e38aaf5",
+    "discordId": "133672483058401280"
+  }
+}

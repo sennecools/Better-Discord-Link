@@ -1,0 +1,707 @@
+package com.betterdiscordlink.transport.discord;
+
+import com.betterdiscordlink.bridge.Bridge;
+import com.betterdiscordlink.bridge.Transport;
+import com.betterdiscordlink.config.Config;
+import com.betterdiscordlink.core.IdentitySnapshot;
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+
+import java.security.SecureRandom;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Random;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Executor;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.function.BiConsumer;
+import java.util.function.Consumer;
+import java.util.function.Function;
+import java.util.function.LongSupplier;
+import java.util.function.Supplier;
+import java.util.regex.Pattern;
+
+public final class DiscordTransport implements Transport {
+    static final int POOL_SIZE = 8;
+    static final String SESSION = "discord";
+    private static final System.Logger LOG = System.getLogger("betterdiscordlink");
+    private static final int EPHEMERAL = 1 << 6;
+    private static final int PAGE = 1000;
+    private static final Pattern CODE = Pattern.compile("\\d{6}");
+    private static final long CLOSE_GRACE_MS = 5_000L;
+
+    interface Host {
+        Config config();
+
+        IdentitySnapshot snapshot();
+
+        void receive(String type, JsonObject data);
+
+        void disconnected();
+    }
+
+    interface Rest {
+        CompletableFuture<JsonElement> request(String method, String path, JsonElement body);
+
+        CompletableFuture<JsonElement> webhook(String url, String username, String content);
+
+        void close();
+    }
+
+    interface Socket {
+        void start();
+
+        void close();
+    }
+
+    private record Role(String name, int color, int position) {
+    }
+
+    private final Host host;
+    private final Function<BiConsumer<String, JsonObject>, Socket> socketFactory;
+    private final Executor worker;
+    private final LocalAuthority authority;
+    private final Set<CompletableFuture<?>> inflight = ConcurrentHashMap.newKeySet();
+    private final Map<String, Role> roles = new HashMap<>();
+    private final Map<String, String> channels = new HashMap<>();
+
+    private final Rest rest;
+    private volatile Socket socket;
+    private volatile boolean ready;
+    private volatile boolean closed;
+    private String applicationId;
+    private String botUserId;
+    private boolean commandsRegistered;
+    private JsonObject status;
+    private CompletableFuture<?> consoleTail = CompletableFuture.completedFuture(null);
+
+    public DiscordTransport(Bridge bridge) {
+        this(bridge, configured(bridge.config()) ? new DiscordRest(bridge.config().botToken) : null);
+    }
+
+    private DiscordTransport(Bridge bridge, DiscordRest client) {
+        this(hostOf(bridge),
+                () -> restOf(client),
+                dispatch -> socketOf(new Gateway(bridge.config().botToken, dispatch, client)),
+                Executors.newSingleThreadExecutor(task -> {
+                    Thread thread = new Thread(task, "BetterDiscordLink Discord");
+                    thread.setDaemon(true);
+                    return thread;
+                }),
+                new SecureRandom(),
+                System::currentTimeMillis);
+    }
+
+    DiscordTransport(Host host, Supplier<Rest> rest, Function<BiConsumer<String, JsonObject>, Socket> socket,
+                     Executor worker, Random random, LongSupplier clock) {
+        this.host = host;
+        this.rest = configured(host.config()) ? rest.get() : null;
+        this.socketFactory = socket;
+        this.worker = worker;
+        this.authority = new LocalAuthority(host::snapshot, host::receive, clock, random);
+    }
+
+    @Override
+    public void start() {
+        if (rest == null) {
+            LOG.log(System.Logger.Level.ERROR, "Discord mode needs botToken and guildId; Discord features stay offline");
+        } else {
+            socket = socketFactory.apply((type, data) -> post(() -> dispatch(type, data)));
+        }
+        post(this::announce);
+        Socket current = socket;
+        if (current != null) {
+            current.start();
+        }
+    }
+
+    @Override
+    public boolean send(String type, JsonObject data) {
+        if (closed || type == null) {
+            return false;
+        }
+        JsonObject d = data == null ? new JsonObject() : data.deepCopy();
+        return switch (type) {
+            case "challenge.reserve" -> post(() -> authority.reserve(Json.num(d, "count", POOL_SIZE)));
+            case "challenge.bind" -> post(() -> bind(d));
+            case "challenge.cancel" -> post(() -> authority.cancel(Json.str(d, "challengeId")));
+            case "state.resync" -> post(authority::announce);
+            case "ping" -> post(() -> host.receive("pong", pong(d)));
+            case "server.status" -> post(() -> status = d);
+            case "sync.result", "hello" -> true;
+            case "chat.minecraft" -> rest != null && post(() -> relayChat(d));
+            case "server.event" -> rest != null && post(() -> relayEvent(d));
+            case "console.batch" -> rest != null && post(() -> relayConsole(d));
+            default -> false;
+        };
+    }
+
+    @Override
+    public boolean connected() {
+        return ready && !closed;
+    }
+
+    @Override
+    public void close() {
+        if (closed) {
+            return;
+        }
+        closed = true;
+        ready = false;
+        long deadline = System.currentTimeMillis() + CLOSE_GRACE_MS;
+        if (worker instanceof ExecutorService service) {
+            service.shutdown();
+            try {
+                service.awaitTermination(CLOSE_GRACE_MS, TimeUnit.MILLISECONDS);
+                CompletableFuture.allOf(inflight.toArray(CompletableFuture[]::new))
+                        .get(Math.max(1, deadline - System.currentTimeMillis()), TimeUnit.MILLISECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            } catch (Exception ignored) {
+                // a failed or slow final message must not block shutdown
+            }
+        }
+        Socket currentSocket = socket;
+        if (currentSocket != null) {
+            currentSocket.close();
+        }
+        if (rest != null) {
+            rest.close();
+        }
+    }
+
+    private boolean post(Runnable task) {
+        try {
+            worker.execute(() -> {
+                try {
+                    task.run();
+                } catch (RuntimeException e) {
+                    LOG.log(System.Logger.Level.WARNING, "Discord transport task failed", e);
+                }
+            });
+            return true;
+        } catch (RejectedExecutionException e) {
+            return false;
+        }
+    }
+
+    private void announce() {
+        Config config = host.config();
+        String serverId = blank(config.serverId) ? SESSION : config.serverId;
+        JsonObject welcome = new JsonObject();
+        welcome.addProperty("protocolVersion", 1);
+        welcome.addProperty("serverId", serverId);
+        welcome.addProperty("displayName", blank(config.displayName) ? serverId : config.displayName);
+        welcome.addProperty("session", SESSION);
+        welcome.addProperty("currentRevision", authority.revision());
+        welcome.addProperty("globalChatEnabled", config.globalChat);
+        welcome.addProperty("verificationRequired", config.verificationRequired);
+        welcome.addProperty("discordInvite", config.discordInvite == null ? "" : config.discordInvite);
+        welcome.addProperty("challengePoolSize", POOL_SIZE);
+        host.receive("welcome", welcome);
+        authority.announce();
+    }
+
+    private void bind(JsonObject data) {
+        UUID uuid;
+        try {
+            uuid = UUID.fromString(String.valueOf(Json.str(data, "uuid")));
+        } catch (IllegalArgumentException e) {
+            return;
+        }
+        authority.bind(Json.str(data, "challengeId"), uuid, Json.str(data, "username"), Json.num(data, "expiresAt", 0));
+    }
+
+    private static JsonObject pong(JsonObject ping) {
+        JsonObject pong = new JsonObject();
+        pong.addProperty("ts", Json.num(ping, "ts", System.currentTimeMillis()));
+        return pong;
+    }
+
+    private void dispatch(String type, JsonObject d) {
+        if (closed || type == null) {
+            return;
+        }
+        switch (type) {
+            case "READY" -> {
+                applicationId = Json.str(Json.obj(d, "application"), "id");
+                botUserId = Json.str(Json.obj(d, "user"), "id");
+                online();
+                registerCommands();
+            }
+            case "RESUMED" -> online();
+            case Gateway.DISCONNECTED -> {
+                boolean was = ready;
+                ready = false;
+                if (was) {
+                    host.disconnected();
+                }
+            }
+            case "GUILD_CREATE" -> guild(d);
+            case "GUILD_ROLE_CREATE", "GUILD_ROLE_UPDATE" -> {
+                if (ours(d)) {
+                    putRole(Json.obj(d, "role"));
+                }
+            }
+            case "GUILD_ROLE_DELETE" -> {
+                if (ours(d)) {
+                    roles.remove(Json.str(d, "role_id"));
+                }
+            }
+            case "CHANNEL_CREATE", "CHANNEL_UPDATE" -> {
+                if (ours(d)) {
+                    putChannel(d);
+                }
+            }
+            case "INTERACTION_CREATE" -> interaction(d);
+            case "MESSAGE_CREATE" -> message(d);
+            case "GUILD_MEMBER_ADD", "GUILD_MEMBER_UPDATE" -> {
+                String id = Json.str(Json.obj(d, "user"), "id");
+                if (ours(d) && id != null) {
+                    authority.roles(id, Json.strings(Json.arr(d, "roles")));
+                    authority.ban(id, false);
+                }
+            }
+            case "GUILD_MEMBER_REMOVE" -> {
+                String id = Json.str(Json.obj(d, "user"), "id");
+                if (ours(d) && id != null) {
+                    authority.roles(id, List.of());
+                }
+            }
+            case "GUILD_BAN_ADD", "GUILD_BAN_REMOVE" -> {
+                String id = Json.str(Json.obj(d, "user"), "id");
+                if (ours(d) && id != null) {
+                    authority.ban(id, type.equals("GUILD_BAN_ADD"));
+                }
+            }
+            default -> {
+            }
+        }
+    }
+
+    private void online() {
+        ready = true;
+        announce();
+        refreshMembers();
+    }
+
+    private boolean ours(JsonObject d) {
+        return host.config().guildId.equals(Json.str(d, "guild_id"));
+    }
+
+    private void guild(JsonObject d) {
+        if (!host.config().guildId.equals(Json.str(d, "id"))) {
+            return;
+        }
+        roles.clear();
+        for (JsonElement role : Json.arr(d, "roles")) {
+            if (role.isJsonObject()) {
+                putRole(role.getAsJsonObject());
+            }
+        }
+        for (JsonElement channel : Json.arr(d, "channels")) {
+            if (channel.isJsonObject()) {
+                putChannel(channel.getAsJsonObject());
+            }
+        }
+    }
+
+    private void putRole(JsonObject role) {
+        String id = Json.str(role, "id");
+        if (id != null) {
+            roles.put(id, new Role(String.valueOf(Json.str(role, "name")), (int) Json.num(role, "color", 0), (int) Json.num(role, "position", 0)));
+        }
+    }
+
+    private void putChannel(JsonObject channel) {
+        String id = Json.str(channel, "id");
+        String name = Json.str(channel, "name");
+        if (id != null && name != null) {
+            channels.put(id, name);
+        }
+    }
+
+    private void registerCommands() {
+        String guildId = host.config().guildId;
+        if (commandsRegistered || applicationId == null) {
+            return;
+        }
+        JsonObject code = new JsonObject();
+        code.addProperty("type", 3);
+        code.addProperty("name", "code");
+        code.addProperty("description", "The 6-digit code shown when you joined the Minecraft server");
+        code.addProperty("required", true);
+        code.addProperty("min_length", 6);
+        code.addProperty("max_length", 6);
+        JsonArray options = new JsonArray();
+        options.add(code);
+        JsonArray commands = new JsonArray();
+        commands.add(command("verify", "Link your Minecraft account", options));
+        commands.add(command("list", "Show who is online on the Minecraft server", null));
+        call("PUT", "/applications/" + applicationId + "/guilds/" + guildId + "/commands", commands, result -> commandsRegistered = true);
+    }
+
+    private static JsonObject command(String name, String description, JsonArray options) {
+        JsonObject command = new JsonObject();
+        command.addProperty("type", 1);
+        command.addProperty("name", name);
+        command.addProperty("description", description);
+        command.addProperty("dm_permission", false);
+        if (options != null) {
+            command.add("options", options);
+        }
+        return command;
+    }
+
+    private void refreshMembers() {
+        if (authority.linkedDiscordIds().isEmpty()) {
+            return;
+        }
+        String guild = "/guilds/" + host.config().guildId;
+        collect(guild + "/members", new HashMap<>(), null, members -> {
+            for (String id : authority.linkedDiscordIds()) {
+                JsonObject member = members.get(id);
+                authority.roles(id, member == null ? List.of() : Json.strings(Json.arr(member, "roles")));
+            }
+        });
+        collect(guild + "/bans", new HashMap<>(), null, bans -> {
+            for (String id : authority.linkedDiscordIds()) {
+                authority.ban(id, bans.containsKey(id));
+            }
+        });
+    }
+
+    private void collect(String path, Map<String, JsonObject> found, String after, Consumer<Map<String, JsonObject>> done) {
+        call("GET", path + "?limit=" + PAGE + (after == null ? "" : "&after=" + after), null, result -> {
+            if (result == null || !result.isJsonArray()) {
+                LOG.log(System.Logger.Level.WARNING, "Discord returned an unexpected listing for " + path);
+                return;
+            }
+            JsonArray page = result.getAsJsonArray();
+            String last = null;
+            for (JsonElement element : page) {
+                String id = element.isJsonObject() ? Json.str(Json.obj(element.getAsJsonObject(), "user"), "id") : null;
+                if (id != null) {
+                    found.put(id, element.getAsJsonObject());
+                    last = id;
+                }
+            }
+            if (page.size() >= PAGE && last != null) {
+                collect(path, found, last, done);
+            } else {
+                done.accept(found);
+            }
+        });
+    }
+
+    private void interaction(JsonObject d) {
+        String id = Json.str(d, "id");
+        String token = Json.str(d, "token");
+        if (Json.num(d, "type", 0) != 2 || id == null || token == null) {
+            return;
+        }
+        JsonObject data = Json.obj(d, "data");
+        JsonObject member = Json.obj(d, "member");
+        String userId = Json.str(Json.obj(member, "user"), "id");
+        if (!ours(d) || userId == null) {
+            reply(id, token, "This command only works in the server's Discord.", true);
+            return;
+        }
+        switch (String.valueOf(Json.str(data, "name"))) {
+            case "verify" -> verify(id, token, userId, member, data);
+            case "list" -> reply(id, token, playerList(), false);
+            default -> {
+            }
+        }
+    }
+
+    private void verify(String id, String token, String userId, JsonObject member, JsonObject data) {
+        String code = null;
+        for (JsonElement option : Json.arr(data, "options")) {
+            if (option.isJsonObject() && "code".equals(Json.str(option.getAsJsonObject(), "name"))) {
+                code = Json.str(option.getAsJsonObject(), "value");
+            }
+        }
+        code = code == null ? "" : code.strip();
+        if (!CODE.matcher(code).matches()) {
+            reply(id, token, "Enter the 6-digit code shown when you joined the Minecraft server.", true);
+            return;
+        }
+        LocalAuthority.Verification result = authority.verify(userId, code, Json.strings(Json.arr(member, "roles")));
+        reply(id, token, switch (result.outcome()) {
+            case LINKED -> "Linked to **" + DiscordText.escape(result.name()) + "**. You can join the server now.";
+            case INVALID -> "That code is invalid or expired. Join the server again to get a new code.";
+            case RATE_LIMITED -> "Too many attempts. Try again in a minute.";
+            case ALREADY_LINKED -> "Your Discord account is already linked to another Minecraft account.";
+            case BANNED -> "You cannot link an account right now.";
+            case UNAVAILABLE -> "Linking is temporarily unavailable. Try again in a moment.";
+        }, true);
+    }
+
+    private String playerList() {
+        if (status == null) {
+            return "The server status is unknown right now.";
+        }
+        List<String> players = Json.strings(Json.arr(status, "players"));
+        long online = Json.num(status, "online", players.size());
+        long max = Json.num(status, "max", 0);
+        if (players.isEmpty()) {
+            return "No players online (" + online + "/" + max + ").";
+        }
+        List<String> names = new ArrayList<>();
+        players.stream().sorted(String.CASE_INSENSITIVE_ORDER).forEach(name -> names.add(DiscordText.escape(name)));
+        return DiscordText.clip("**" + online + "/" + max + "** online: " + String.join(", ", names), DiscordText.LIMIT);
+    }
+
+    private void reply(String id, String token, String content, boolean ephemeral) {
+        JsonObject data = new JsonObject();
+        data.addProperty("content", content);
+        if (ephemeral) {
+            data.addProperty("flags", EPHEMERAL);
+        }
+        data.add("allowed_mentions", noMentions());
+        JsonObject body = new JsonObject();
+        body.addProperty("type", 4);
+        body.add("data", data);
+        call("POST", "/interactions/" + id + "/" + token + "/callback", body, result -> {
+        });
+    }
+
+    private void message(JsonObject d) {
+        Config config = host.config();
+        JsonObject author = Json.obj(d, "author");
+        String authorId = Json.str(author, "id");
+        if (!ours(d) || !config.channelId.equals(Json.str(d, "channel_id")) || Json.str(d, "webhook_id") != null
+                || authorId == null || authorId.equals(botUserId) || Json.bool(author, "bot") || Json.bool(author, "system")) {
+            return;
+        }
+        long kind = Json.num(d, "type", 0);
+        if (kind != 0 && kind != 19) {
+            return;
+        }
+        JsonObject member = Json.obj(d, "member");
+        Map<String, String> users = new HashMap<>();
+        for (JsonElement mention : Json.arr(d, "mentions")) {
+            if (mention.isJsonObject()) {
+                JsonObject user = mention.getAsJsonObject();
+                String id = Json.str(user, "id");
+                if (id != null) {
+                    users.put(id, displayName(user, Json.obj(user, "member")));
+                }
+            }
+        }
+        Map<String, String> roleNames = new HashMap<>();
+        roles.forEach((id, role) -> roleNames.put(id, role.name()));
+        String text = DiscordText.render(Json.str(d, "content"), users, roleNames, channels);
+        JsonArray attachments = new JsonArray();
+        for (JsonElement attachment : Json.arr(d, "attachments")) {
+            String name = attachment.isJsonObject() ? Json.str(attachment.getAsJsonObject(), "filename") : null;
+            if (name != null) {
+                attachments.add(name);
+            }
+        }
+        if (text.isEmpty() && attachments.isEmpty()) {
+            return;
+        }
+        JsonObject out = new JsonObject();
+        out.addProperty("discordId", authorId);
+        out.addProperty("author", displayName(author, member));
+        Role top = null;
+        Role colored = null;
+        for (String roleId : Json.strings(Json.arr(member, "roles"))) {
+            Role role = roles.get(roleId);
+            if (role == null) {
+                continue;
+            }
+            if (top == null || role.position() > top.position()) {
+                top = role;
+            }
+            if (role.color() != 0 && (colored == null || role.position() > colored.position())) {
+                colored = role;
+            }
+        }
+        if (top != null) {
+            out.addProperty("roleName", top.name());
+        }
+        if (colored != null) {
+            out.addProperty("roleColor", String.format("#%06x", colored.color() & 0xFFFFFF));
+        }
+        out.addProperty("text", text);
+        out.addProperty("channelName", channels.getOrDefault(config.channelId, ""));
+        out.add("attachments", attachments);
+        host.receive("chat.discord", out);
+    }
+
+    private static String displayName(JsonObject user, JsonObject member) {
+        String nick = Json.str(member, "nick");
+        if (!blank(nick)) {
+            return nick;
+        }
+        String global = Json.str(user, "global_name");
+        return blank(global) ? String.valueOf(Json.str(user, "username")) : global;
+    }
+
+    private void relayChat(JsonObject d) {
+        String text = DiscordText.plain(Json.str(d, "text")).strip();
+        if (text.isEmpty()) {
+            return;
+        }
+        String name = Json.str(d, "displayName");
+        name = DiscordText.plain(blank(name) ? Json.str(d, "name") : name).strip();
+        String rank = DiscordText.plain(Json.str(d, "rank")).strip();
+        String content = DiscordText.clip(DiscordText.escape(text), DiscordText.LIMIT);
+        Config config = host.config();
+        if (!blank(config.webhookUrl)) {
+            track(rest.webhook(config.webhookUrl, rank.isEmpty() ? name : "[" + rank + "] " + name, content), "webhook chat");
+        } else if (!blank(config.channelId)) {
+            String prefix = (rank.isEmpty() ? "" : "[" + DiscordText.escape(rank) + "] ") + "**" + DiscordText.escape(name) + "**: ";
+            postMessage(config.channelId, DiscordText.clip(prefix + DiscordText.escape(text), DiscordText.LIMIT));
+        }
+    }
+
+    private void relayEvent(JsonObject d) {
+        String content = DiscordText.event(d);
+        if (content == null || content.isBlank()) {
+            return;
+        }
+        Config config = host.config();
+        content = DiscordText.clip(content, DiscordText.LIMIT);
+        if (!blank(config.channelId)) {
+            postMessage(config.channelId, content);
+        } else if (!blank(config.webhookUrl)) {
+            track(rest.webhook(config.webhookUrl, blank(config.displayName) ? "Server" : config.displayName, content), "webhook event");
+        }
+    }
+
+    private void relayConsole(JsonObject d) {
+        Config config = host.config();
+        if (!config.console || blank(config.consoleChannelId)) {
+            return;
+        }
+        for (String block : DiscordText.codeBlocks(Json.strings(Json.arr(d, "lines")))) {
+            JsonObject body = messageBody(block);
+            String path = "/channels/" + config.consoleChannelId + "/messages";
+            consoleTail = track(consoleTail.handle((ok, error) -> null)
+                    .thenCompose(ignored -> rest.request("POST", path, body)), "console");
+        }
+    }
+
+    private void postMessage(String channelId, String content) {
+        call("POST", "/channels/" + channelId + "/messages", messageBody(content), result -> {
+        });
+    }
+
+    private static JsonObject messageBody(String content) {
+        JsonObject body = new JsonObject();
+        body.addProperty("content", content);
+        body.add("allowed_mentions", noMentions());
+        return body;
+    }
+
+    private static JsonObject noMentions() {
+        JsonObject mentions = new JsonObject();
+        mentions.add("parse", new JsonArray());
+        return mentions;
+    }
+
+    private void call(String method, String path, JsonElement body, Consumer<JsonElement> onSuccess) {
+        if (rest == null) {
+            return;
+        }
+        String label = method + " " + (path.startsWith("/interactions/") ? "/interactions/{id}/callback" : path.replaceFirst("\\?.*", ""));
+        track(rest.request(method, path, body), label).thenAccept(result -> post(() -> onSuccess.accept(result)));
+    }
+
+    private <T> CompletableFuture<T> track(CompletableFuture<T> future, String label) {
+        inflight.add(future);
+        future.whenComplete((result, error) -> {
+            inflight.remove(future);
+            if (error != null && !closed) {
+                LOG.log(System.Logger.Level.WARNING, "Discord " + label + " failed: " + rootMessage(error));
+            }
+        });
+        return future;
+    }
+
+    private static String rootMessage(Throwable error) {
+        Throwable root = error;
+        while (root.getCause() != null && root.getCause() != root) {
+            root = root.getCause();
+        }
+        return String.valueOf(root.getMessage());
+    }
+
+    private static boolean configured(Config config) {
+        return !blank(config.botToken) && !blank(config.guildId);
+    }
+
+    private static boolean blank(String value) {
+        return value == null || value.isBlank();
+    }
+
+    private static Host hostOf(Bridge bridge) {
+        return new Host() {
+            @Override
+            public Config config() {
+                return bridge.config();
+            }
+
+            @Override
+            public IdentitySnapshot snapshot() {
+                return bridge.snapshot();
+            }
+
+            @Override
+            public void receive(String type, JsonObject data) {
+                bridge.receive(type, data);
+            }
+
+            @Override
+            public void disconnected() {
+                bridge.disconnected();
+            }
+        };
+    }
+
+    private static Rest restOf(DiscordRest client) {
+        return new Rest() {
+            @Override
+            public CompletableFuture<JsonElement> request(String method, String path, JsonElement body) {
+                return client.request(method, path, body);
+            }
+
+            @Override
+            public CompletableFuture<JsonElement> webhook(String url, String username, String content) {
+                return client.webhook(url, username, content);
+            }
+
+            @Override
+            public void close() {
+                client.close();
+            }
+        };
+    }
+
+    private static Socket socketOf(Gateway gateway) {
+        return new Socket() {
+            @Override
+            public void start() {
+                gateway.start();
+            }
+
+            @Override
+            public void close() {
+                gateway.close();
+            }
+        };
+    }
+}

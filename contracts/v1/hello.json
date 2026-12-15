@@ -1,0 +1,25 @@
+{
+  "v": 1,
+  "type": "hello",
+  "id": "00000001-0000-4000-8000-000000000001",
+  "origin": "atm10",
+  "session": "",
+  "seq": 1,
+  "ts": 1797330000123,
+  "data": {
+    "protocolVersion": 1,
+    "modVersion": "1.0.0",
+    "mcVersion": "1.21.1",
+    "loader": "neoforge",
+    "bootId": "6f2b1c3e-8a4d-4f5e-9b7a-0c1d2e3f4a5b",
+    "lastRevision": 0,
+    "capabilities": [
+      "chat",
+      "global_chat",
+      "verify",
+      "roles",
+      "console",
+      "events"
+    ]
+  }
+}

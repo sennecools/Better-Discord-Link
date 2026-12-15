@@ -1,0 +1,20 @@
+{
+  "v": 1,
+  "type": "chat.minecraft",
+  "id": "00000011-0000-4000-8000-000000000017",
+  "origin": "atm10",
+  "session": "2b7e1516-28ae-4d2a-a6f7-15880928aa01",
+  "seq": 7,
+  "ts": 1797330000139,
+  "data": {
+    "uuid": "069a79f4-44e9-4726-a5be-fca90e38aaf5",
+    "name": "senne1009",
+    "displayName": "senne1009",
+    "level": 100,
+    "starIcon": "★",
+    "rank": "Owner",
+    "text": "Hello!",
+    "global": true,
+    "kind": "chat"
+  }
+}

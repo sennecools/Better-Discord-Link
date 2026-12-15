@@ -1,0 +1,20 @@
+{
+  "v": 1,
+  "type": "welcome",
+  "id": "00000002-0000-4000-8000-000000000002",
+  "origin": "hub",
+  "session": "2b7e1516-28ae-4d2a-a6f7-15880928aa01",
+  "seq": 1,
+  "ts": 1797330000124,
+  "data": {
+    "protocolVersion": 1,
+    "serverId": "atm10",
+    "displayName": "ATM10",
+    "session": "2b7e1516-28ae-4d2a-a6f7-15880928aa01",
+    "currentRevision": 42,
+    "globalChatEnabled": true,
+    "verificationRequired": true,
+    "discordInvite": "https://discord.gg/example",
+    "challengePoolSize": 8
+  }
+}

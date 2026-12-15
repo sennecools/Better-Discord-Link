@@ -1,0 +1,15 @@
+{
+  "v": 1,
+  "type": "challenge.bind",
+  "id": "0000000f-0000-4000-8000-000000000015",
+  "origin": "atm10",
+  "session": "2b7e1516-28ae-4d2a-a6f7-15880928aa01",
+  "seq": 5,
+  "ts": 1797330000137,
+  "data": {
+    "challengeId": "0f8fad5b-d9cb-469f-a165-70867728950e",
+    "uuid": "069a79f4-44e9-4726-a5be-fca90e38aaf5",
+    "username": "Steve",
+    "expiresAt": 1797330300000
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "v": 1,
+  "type": "chat.discord",
+  "id": "00000012-0000-4000-8000-000000000018",
+  "origin": "hub",
+  "session": "2b7e1516-28ae-4d2a-a6f7-15880928aa01",
+  "seq": 11,
+  "ts": 1797330000140,
+  "data": {
+    "discordId": "133672483058401280",
+    "author": "Moderator",
+    "roleName": "Admin",
+    "roleColor": "#ff5555",
+    "text": "Welcome!",
+    "channelName": "atm10-chat",
+    "attachments": [
+      "image.png"
+    ]
+  }
+}

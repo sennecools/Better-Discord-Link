@@ -1,0 +1,21 @@
+{
+  "v": 1,
+  "type": "state.delta",
+  "id": "00000009-0000-4000-8000-000000000009",
+  "origin": "hub",
+  "session": "2b7e1516-28ae-4d2a-a6f7-15880928aa01",
+  "seq": 6,
+  "ts": 1797330000131,
+  "data": {
+    "revision": 43,
+    "prevRevision": 42,
+    "kind": "link_upsert",
+    "uuid": "853c80ef-3c37-49fd-aa49-938b674adae6",
+    "discordId": "245981367012589568",
+    "lastName": "Alex",
+    "roles": [
+      "1336720000000000001"
+    ],
+    "banned": false
+  }
+}

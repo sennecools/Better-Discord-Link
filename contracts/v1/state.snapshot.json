@@ -1,0 +1,32 @@
+{
+  "v": 1,
+  "type": "state.snapshot",
+  "id": "00000008-0000-4000-8000-000000000008",
+  "origin": "hub",
+  "session": "2b7e1516-28ae-4d2a-a6f7-15880928aa01",
+  "seq": 5,
+  "ts": 1797330000130,
+  "data": {
+    "snapshotId": "7c9e6679-7425-40de-944b-e07fc1f90ae7",
+    "revision": 42,
+    "chunkIndex": 0,
+    "chunkCount": 1,
+    "links": [
+      {
+        "uuid": "069a79f4-44e9-4726-a5be-fca90e38aaf5",
+        "discordId": "133672483058401280",
+        "lastName": "senne1009",
+        "roles": [
+          "1336720000000000001"
+        ],
+        "banned": false
+      }
+    ],
+    "bans": [
+      {
+        "discordId": "245981367012589568",
+        "reason": "Banned on Discord"
+      }
+    ]
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "v": 1,
+  "type": "server.event",
+  "id": "00000014-0000-4000-8000-000000000020",
+  "origin": "atm10",
+  "session": "2b7e1516-28ae-4d2a-a6f7-15880928aa01",
+  "seq": 8,
+  "ts": 1797330000142,
+  "data": {
+    "event": "advancement",
+    "bootId": "6f2b1c3e-8a4d-4f5e-9b7a-0c1d2e3f4a5b",
+    "uuid": "069a79f4-44e9-4726-a5be-fca90e38aaf5",
+    "name": "senne1009",
+    "text": "senne1009 has made the advancement [Diamonds!]",
+    "advancementTitle": "Diamonds!",
+    "advancementDesc": "Acquire diamonds"
+  }
+}

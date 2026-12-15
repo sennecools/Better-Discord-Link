@@ -1,0 +1,20 @@
+{
+  "v": 1,
+  "type": "state.delta",
+  "id": "0000000a-0000-4000-8000-000000000010",
+  "origin": "hub",
+  "session": "2b7e1516-28ae-4d2a-a6f7-15880928aa01",
+  "seq": 7,
+  "ts": 1797330000132,
+  "data": {
+    "revision": 44,
+    "prevRevision": 43,
+    "kind": "roles_update",
+    "uuid": "069a79f4-44e9-4726-a5be-fca90e38aaf5",
+    "discordId": "133672483058401280",
+    "roles": [
+      "1336720000000000001",
+      "1336720000000000002"
+    ]
+  }
+}

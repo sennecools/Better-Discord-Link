@@ -1,0 +1,17 @@
+{
+  "v": 1,
+  "type": "state.delta",
+  "id": "0000000b-0000-4000-8000-000000000011",
+  "origin": "hub",
+  "session": "2b7e1516-28ae-4d2a-a6f7-15880928aa01",
+  "seq": 8,
+  "ts": 1797330000133,
+  "data": {
+    "revision": 45,
+    "prevRevision": 44,
+    "kind": "ban_update",
+    "discordId": "133672483058401280",
+    "banned": true,
+    "reason": "Banned on Discord"
+  }
+}

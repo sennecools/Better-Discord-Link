@@ -1,0 +1,31 @@
+{
+  "schemaVersion": 1,
+  "id": "${mod_id}",
+  "version": "${mod_version}",
+  "name": "${mod_name}",
+  "description": "${mod_description}",
+  "authors": [
+    "${mod_authors}"
+  ],
+  "contact": {
+    "homepage": "https://github.com/sennecools/Better-Discord-Link",
+    "sources": "https://github.com/sennecools/Better-Discord-Link",
+    "issues": "https://github.com/sennecools/Better-Discord-Link/issues"
+  },
+  "license": "${mod_license}",
+  "environment": "server",
+  "entrypoints": {
+    "server": [
+      "com.betterdiscordlink.minecraft.FabricEntrypoint"
+    ]
+  },
+  "mixins": [
+    "betterdiscordlink.mixins.json",
+    "betterdiscordlink.events.mixins.json"
+  ],
+  "depends": {
+    "fabricloader": ">=${fabric_loader_version}",
+    "fabric-api": "*",
+    "minecraft": "${minecraft_version_range}"
+  }
+}

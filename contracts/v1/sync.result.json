@@ -1,0 +1,16 @@
+{
+  "v": 1,
+  "type": "sync.result",
+  "id": "00000017-0000-4000-8000-000000000023",
+  "origin": "atm10",
+  "session": "2b7e1516-28ae-4d2a-a6f7-15880928aa01",
+  "seq": 11,
+  "ts": 1797330000145,
+  "data": {
+    "uuid": "069a79f4-44e9-4726-a5be-fca90e38aaf5",
+    "provider": "ftbranks",
+    "appliedRevision": 43,
+    "ok": true,
+    "error": null
+  }
+}

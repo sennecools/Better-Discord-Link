@@ -1,0 +1,20 @@
+{
+  "v": 1,
+  "type": "server.status",
+  "id": "00000015-0000-4000-8000-000000000021",
+  "origin": "atm10",
+  "session": "2b7e1516-28ae-4d2a-a6f7-15880928aa01",
+  "seq": 9,
+  "ts": 1797330000143,
+  "data": {
+    "online": 3,
+    "max": 69,
+    "players": [
+      "senne1009",
+      "Alex",
+      "Steve"
+    ],
+    "tps": 20.0,
+    "mspt": 10.2
+  }
+}

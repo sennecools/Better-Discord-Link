@@ -1,0 +1,14 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "com.betterdiscordlink.mixin.server",
+  "compatibilityLevel": "JAVA_21",
+  "server": [
+    "LoginDisconnectMixin",
+    "PlayerListMixin",
+    "TellRawCommandMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

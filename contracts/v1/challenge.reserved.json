@@ -1,0 +1,18 @@
+{
+  "v": 1,
+  "type": "challenge.reserved",
+  "id": "0000000e-0000-4000-8000-000000000014",
+  "origin": "hub",
+  "session": "2b7e1516-28ae-4d2a-a6f7-15880928aa01",
+  "seq": 10,
+  "ts": 1797330000136,
+  "data": {
+    "challenges": [
+      {
+        "challengeId": "0f8fad5b-d9cb-469f-a165-70867728950e",
+        "code": "482910",
+        "expiresAt": 1797330300000
+      }
+    ]
+  }
+}
