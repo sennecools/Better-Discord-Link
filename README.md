@@ -32,6 +32,12 @@ to their Discord account before they can join, and Discord roles can grant ranks
 - **Hidden players:** vanished players never show up in Discord events or the online list.
 - **Remote commands** from the hub, limited to an allowlist and off by default.
 
+## Screenshots
+
+![Two servers, StoneBlock 4 on top and All of Create below, sharing chat with each other and with Discord](docs/screenshots/cross-server-chat.png)
+
+![A Discord reply shown as a quoted header, followed by a clickable link from Discord](docs/screenshots/discord-reply-links.png)
+
 ## Modes
 
 Set `mode` in the config. The default is `disabled`, which does nothing.
