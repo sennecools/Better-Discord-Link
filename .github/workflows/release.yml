@@ -1,0 +1,155 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version to release, must match mod_version in gradle.properties (default)
+        type: string
+        default: ''
+      publish_modrinth:
+        description: Publish every target to Modrinth
+        type: boolean
+        default: true
+      github_release:
+        description: Create or update the GitHub release
+        type: boolean
+        default: false
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Build and release
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      MODRINTH_SLUG: better-discord-link
+      MOD_TITLE: Better Discord Link
+      EXPECTED_JARS: 24
+      PUBLISH_MODRINTH: ${{ github.event_name == 'push' || inputs.publish_modrinth }}
+      CREATE_GITHUB_RELEASE: ${{ github.event_name == 'push' || inputs.github_release }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Resolve version
+        id: version
+        env:
+          MODRINTH_TOKEN: ${{ secrets.MODRINTH_TOKEN }}
+          REQUESTED_VERSION: ${{ inputs.version }}
+        run: |
+          version=$(sed -n 's/^mod_version=//p' gradle.properties | tr -d '\r' | head -n 1)
+          if [[ -z $version ]]; then
+            echo "::error::mod_version is missing from gradle.properties"
+            exit 1
+          fi
+
+          if [[ -n $REQUESTED_VERSION && ${REQUESTED_VERSION#v} != "$version" ]]; then
+            echo "::error::Requested version $REQUESTED_VERSION does not match mod_version=$version in gradle.properties"
+            exit 1
+          fi
+
+          if [[ $GITHUB_REF_TYPE == tag ]]; then tag=$GITHUB_REF_NAME; else tag="v$version"; fi
+          if [[ $GITHUB_REF_TYPE == tag && ${tag#v} != "$version" ]]; then
+            echo "::error::Tag $tag does not match mod_version=$version in gradle.properties"
+            exit 1
+          fi
+
+          if [[ $PUBLISH_MODRINTH == true && -z $MODRINTH_TOKEN ]]; then
+            echo "::error::The MODRINTH_TOKEN repository secret is not set. Add it under Settings > Secrets and variables > Actions, or run this workflow manually with publish_modrinth unchecked."
+            exit 1
+          fi
+
+          echo "Releasing $MOD_TITLE $version as $tag (Modrinth: $PUBLISH_MODRINTH, GitHub: $CREATE_GITHUB_RELEASE)"
+          {
+            echo "version=$version"
+            echo "tag=$tag"
+            echo "title=$MOD_TITLE $version"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Setup JDK 21
+        uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: true
+
+      - name: Grant execute permission to Gradle wrapper
+        run: chmod +x gradlew
+
+      - name: Build all variants
+        run: |
+          tasks=()
+          for minecraft in 1.21 1.21.{1..11}; do
+            for loader in fabric neoforge; do
+              tasks+=(":$minecraft-$loader:build")
+            done
+          done
+          ./gradlew "${tasks[@]}" --stacktrace
+
+      - name: Verify packaged jars
+        run: python3 scripts/verify_jars.py
+
+      - name: Collect jars
+        run: |
+          mkdir -p dist
+          for jar in versions/*/build/libs/*.jar; do
+            case $jar in *-sources.jar | *-dev.jar) continue ;; esac
+            cp "$jar" dist/
+          done
+          ls -1 dist
+          actual=$(find dist -name '*.jar' | wc -l)
+          if (( actual != EXPECTED_JARS )); then
+            echo "::error::Expected $EXPECTED_JARS jars (one per target), found $actual"
+            exit 1
+          fi
+
+      - name: Prepare release notes
+        env:
+          MODRINTH_TOKEN: ${{ secrets.MODRINTH_TOKEN }}
+        run: |
+          python3 scripts/ci/modrinth.py notes --slug "$MODRINTH_SLUG" --out release-notes.md
+          cat release-notes.md
+
+      - name: Upload jars
+        uses: actions/upload-artifact@v4
+        with:
+          name: betterdiscordlink-${{ steps.version.outputs.version }}
+          path: dist/*.jar
+          if-no-files-found: error
+
+      - name: Create GitHub release
+        if: env.CREATE_GITHUB_RELEASE == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+          TITLE: ${{ steps.version.outputs.title }}
+        run: |
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release edit "$TAG" --title "$TITLE" --notes-file release-notes.md
+            gh release upload "$TAG" dist/*.jar --clobber
+          else
+            gh release create "$TAG" dist/*.jar --title "$TITLE" --notes-file release-notes.md --target "$GITHUB_SHA"
+          fi
+          echo "Released $TITLE: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/$TAG" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Publish to Modrinth
+        if: env.PUBLISH_MODRINTH == 'true'
+        env:
+          MODRINTH_TOKEN: ${{ secrets.MODRINTH_TOKEN }}
+        run: python3 scripts/ci/modrinth.py publish --slug "$MODRINTH_SLUG" --title "$MOD_TITLE" --dist dist
