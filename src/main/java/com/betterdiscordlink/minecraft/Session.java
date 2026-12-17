@@ -6,15 +6,19 @@ import com.betterdiscordlink.console.ConsoleRelay;
 import com.betterdiscordlink.core.RemoteCommandPolicy;
 import com.betterdiscordlink.integration.Integrations;
 import com.betterdiscordlink.integration.VanishAdapter;
+import com.betterdiscordlink.transport.discord.DiscordTransport;
 import com.google.gson.JsonNull;
 import com.google.gson.JsonObject;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import net.minecraft.commands.CommandSource;
 import net.minecraft.commands.CommandSourceStack;
@@ -27,6 +31,7 @@ import org.slf4j.LoggerFactory;
 final class Session implements AutoCloseable {
     private static final Logger LOGGER = LoggerFactory.getLogger("betterdiscordlink");
     private static final long STATUS_PERIOD_SECONDS = 60;
+    private static final int WEBSITE_SEND_TIMEOUT_SECONDS = 5;
 
     private final MinecraftServer server;
     private final Bridge bridge;
@@ -59,6 +64,23 @@ final class Session implements AutoCloseable {
 
     Bridge bridge() {
         return bridge;
+    }
+
+    String sendWebsiteChat(UUID id, String name, String text) {
+        if (closed || !bridge.config().discord()) {
+            return "game_only";
+        }
+        if (server.isSameThread()) {
+            return "partial";
+        }
+        try {
+            return DiscordTransport.sendWebsite(bridge, id, name, text).get(WEBSITE_SEND_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return "ambiguous";
+        } catch (ExecutionException | TimeoutException e) {
+            return "ambiguous";
+        }
     }
 
     void start() {
@@ -186,7 +208,10 @@ final class Session implements AutoCloseable {
 
     private void handle(String type, JsonObject data) {
         switch (type) {
-            case "chat.discord" -> server.getPlayerList().broadcastSystemMessage(ChatFormat.discord(data), false);
+            case "chat.discord" -> {
+                WebsiteChat.publishDiscord(data, bridge.config().serverId);
+                server.getPlayerList().broadcastSystemMessage(ChatFormat.discord(data), false);
+            }
             case "chat.remote" -> {
                 Component line = ChatFormat.remote(data);
                 for (ServerPlayer player : server.getPlayerList().getPlayers()) {

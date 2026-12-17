@@ -10,9 +10,12 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 
 import java.math.BigInteger;
+import java.nio.ByteBuffer;
 import java.security.SecureRandom;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -21,6 +24,7 @@ import java.util.Random;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
@@ -46,6 +50,8 @@ public final class DiscordTransport implements Transport {
     private static final int ADMINISTRATOR = 3;
     private static final int MANAGE_GUILD = 5;
     private static final String NIL_UUID = "00000000-0000-0000-0000-000000000000";
+    private static final int WEBSITE_POST_HISTORY = 4096;
+    private static final Map<Bridge, DiscordTransport> STANDALONE = new ConcurrentHashMap<>();
 
     interface Host {
         Config config();
@@ -77,7 +83,11 @@ public final class DiscordTransport implements Transport {
         void close();
     }
 
-    private record Role(String name, int color, int position) {
+    private record Role(long id, String name, int color, int position) {
+        boolean above(Role other) {
+            return other == null || position > other.position
+                    || position == other.position && Long.compareUnsigned(id, other.id) < 0;
+        }
     }
 
     private final Host host;
@@ -87,9 +97,11 @@ public final class DiscordTransport implements Transport {
     private final Set<CompletableFuture<?>> inflight = ConcurrentHashMap.newKeySet();
     private final Map<String, Role> roles = new HashMap<>();
     private final Map<String, String> channels = new HashMap<>();
+    private final Map<UUID, CompletableFuture<String>> websitePosts = new LinkedHashMap<>();
 
     private final Rest rest;
     private final Profiles profiles;
+    private Bridge owner;
     private volatile Socket socket;
     private volatile boolean ready;
     private volatile boolean closed;
@@ -115,6 +127,7 @@ public final class DiscordTransport implements Transport {
                 new SecureRandom(),
                 System::currentTimeMillis,
                 MojangProfiles::new);
+        owner = bridge;
     }
 
     DiscordTransport(Host host, Supplier<Rest> rest, Function<BiConsumer<String, JsonObject>, Socket> socket,
@@ -138,6 +151,9 @@ public final class DiscordTransport implements Transport {
         Socket current = socket;
         if (current != null) {
             current.start();
+        }
+        if (owner != null && rest != null) {
+            STANDALONE.put(owner, this);
         }
     }
 
@@ -174,6 +190,9 @@ public final class DiscordTransport implements Transport {
         }
         closed = true;
         ready = false;
+        if (owner != null) {
+            STANDALONE.remove(owner, this);
+        }
         long deadline = System.currentTimeMillis() + CLOSE_GRACE_MS;
         if (worker instanceof ExecutorService service) {
             service.shutdown();
@@ -338,7 +357,10 @@ public final class DiscordTransport implements Transport {
     private void putRole(JsonObject role) {
         String id = Json.str(role, "id");
         if (id != null) {
-            roles.put(id, new Role(String.valueOf(Json.str(role, "name")), (int) Json.num(role, "color", 0), (int) Json.num(role, "position", 0)));
+            long legacyColor = Json.num(role, "color", 0);
+            int color = (int) Json.num(Json.obj(role, "colors"), "primary_color", legacyColor);
+            roles.put(id, new Role(Long.parseUnsignedLong(id), String.valueOf(Json.str(role, "name")), color,
+                    (int) Json.num(role, "position", 0)));
         }
     }
 
@@ -718,6 +740,7 @@ public final class DiscordTransport implements Transport {
             return;
         }
         JsonObject out = new JsonObject();
+        out.addProperty("messageId", Json.str(d, "id"));
         out.addProperty("discordId", authorId);
         out.addProperty("author", displayName(author, member));
         Role top = null;
@@ -727,10 +750,10 @@ public final class DiscordTransport implements Transport {
             if (role == null) {
                 continue;
             }
-            if (top == null || role.position() > top.position()) {
+            if (role.above(top)) {
                 top = role;
             }
-            if (role.color() != 0 && (colored == null || role.position() > colored.position())) {
+            if (role.color() != 0 && role.above(colored)) {
                 colored = role;
             }
         }
@@ -760,6 +783,7 @@ public final class DiscordTransport implements Transport {
             }
         }
         out.addProperty("replyToAuthor", displayName(author, Json.obj(referenced, "member")));
+        out.addProperty("replyToId", Json.str(referenced, "id"));
         String quoted = DiscordText.render(Json.str(referenced, "content"), users, roleNames, channels);
         if (!quoted.isEmpty()) {
             out.addProperty("replyToText", DiscordText.clip(quoted, REPLY_TEXT_LIMIT));
@@ -773,6 +797,51 @@ public final class DiscordTransport implements Transport {
         }
         String global = Json.str(user, "global_name");
         return blank(global) ? String.valueOf(Json.str(user, "username")) : global;
+    }
+
+    public static CompletableFuture<String> sendWebsite(Bridge bridge, UUID id, String name, String text) {
+        DiscordTransport transport = STANDALONE.get(bridge);
+        return transport == null ? CompletableFuture.completedFuture("game_only") : transport.sendWebsite(id, name, text);
+    }
+
+    synchronized CompletableFuture<String> sendWebsite(UUID id, String name, String text) {
+        Config config = host.config();
+        if (closed || rest == null || !config.discord() || blank(config.channelId)) {
+            return CompletableFuture.completedFuture("game_only");
+        }
+        CompletableFuture<String> existing = websitePosts.get(id);
+        if (existing != null) {
+            return existing;
+        }
+        if (websitePosts.size() >= WEBSITE_POST_HISTORY) {
+            var oldest = websitePosts.entrySet().iterator();
+            if (!oldest.next().getValue().isDone()) {
+                return CompletableFuture.completedFuture("partial");
+            }
+            oldest.remove();
+        }
+        String content = "[Website] **" + DiscordText.escape(name) + "**: " + DiscordText.escape(text);
+        JsonObject body = messageBody(DiscordText.clip(content, DiscordText.LIMIT));
+        body.getAsJsonObject("allowed_mentions").addProperty("replied_user", false);
+        byte[] nonce = ByteBuffer.allocate(16).putLong(id.getMostSignificantBits()).putLong(id.getLeastSignificantBits()).array();
+        body.addProperty("nonce", Base64.getUrlEncoder().withoutPadding().encodeToString(nonce));
+        body.addProperty("enforce_nonce", true);
+        String path = "/channels/" + config.channelId + "/messages";
+        CompletableFuture<String> result = track(rest.request("POST", path, body), "website chat")
+                .handle((message, error) -> websiteStatus(error));
+        websitePosts.put(id, result);
+        return result;
+    }
+
+    private static String websiteStatus(Throwable error) {
+        if (error == null) {
+            return "sent";
+        }
+        Throwable cause = error instanceof CompletionException ? error.getCause() : error;
+        if (cause instanceof DiscordRest.DiscordRestException restError && restError.status() < 500) {
+            return "partial";
+        }
+        return "ambiguous";
     }
 
     private void relayChat(JsonObject d) {

@@ -44,12 +44,16 @@ class DiscordTransportTest {
         final List<Call> calls = new ArrayList<>();
         final List<String[]> webhooks = new ArrayList<>();
         final Map<String, JsonElement> responses = new HashMap<>();
+        final Map<String, Throwable> failures = new HashMap<>();
         final Set<String> failing = new java.util.HashSet<>();
         boolean closed;
 
         @Override
         public CompletableFuture<JsonElement> request(String method, String path, JsonElement body) {
             calls.add(new Call(method, path, body));
+            if (failures.containsKey(path)) {
+                return CompletableFuture.failedFuture(failures.get(path));
+            }
             if (failing.contains(path)) {
                 return CompletableFuture.failedFuture(new IllegalStateException("HTTP 403"));
             }
@@ -247,6 +251,7 @@ class DiscordTransportTest {
         socket.fire("MESSAGE_CREATE", message("hello <@" + BOT + ">", "\"author\":{\"id\":\"" + ALICE + "\",\"username\":\"alice\"}",
                 ",\"mentions\":[{\"id\":\"" + BOT + "\",\"username\":\"Bridge\"}]"));
         JsonObject chat = host.last("chat.discord");
+        assertEquals("1", chat.get("messageId").getAsString());
         assertEquals(ALICE, chat.get("discordId").getAsString());
         assertEquals("Ally", chat.get("author").getAsString());
         assertEquals("Top", chat.get("roleName").getAsString());
@@ -271,6 +276,7 @@ class DiscordTransportTest {
                         + "\"author\":{\"id\":\"8\",\"username\":\"senne1009\",\"global_name\":\"Senne\"},"
                         + "\"mentions\":[{\"id\":\"" + ALICE + "\",\"username\":\"alice\"}]}"));
         JsonObject reply = host.last("chat.discord");
+        assertEquals("0", reply.get("replyToId").getAsString());
         assertEquals("Senne", reply.get("replyToAuthor").getAsString());
         assertEquals("is **this** fixed @alice?", reply.get("replyToText").getAsString());
 
@@ -311,6 +317,57 @@ class DiscordTransportTest {
         assertEquals("[Owner] Steve", rest.webhooks.get(0)[1]);
         assertEquals("yo", rest.webhooks.get(0)[2]);
         assertEquals("https://mc-heads.net/head/00000000000000000000000000000001/128", rest.webhooks.get(0)[3]);
+    }
+
+    @Test
+    void websiteChatPostsOnceThroughTheBotWithoutMentionsOrEcho() {
+        host.config.webhookUrl = "https://discord.com/api/webhooks/1/abc";
+        transport.start();
+        ready();
+        UUID id = UUID.fromString("e49d5617-cdfe-4fd8-a1bd-e40cd535590a");
+        assertEquals("sent", transport.sendWebsite(id, "Ally", "@everyone <@" + ALICE + ">").join());
+        assertEquals("sent", transport.sendWebsite(id, "Ally", "duplicate").join());
+        List<Call> posts = rest.to("/channels/" + CHANNEL + "/messages");
+        assertEquals(1, posts.size());
+        JsonObject body = posts.getFirst().body().getAsJsonObject();
+        assertTrue(body.get("content").getAsString().startsWith("[Website] **Ally**: @everyone "));
+        assertTrue(body.get("enforce_nonce").getAsBoolean());
+        assertEquals(22, body.get("nonce").getAsString().length());
+        JsonObject mentions = body.getAsJsonObject("allowed_mentions");
+        assertTrue(mentions.getAsJsonArray("parse").isEmpty());
+        assertFalse(mentions.get("replied_user").getAsBoolean());
+        assertTrue(rest.webhooks.isEmpty());
+
+        socket.fire("MESSAGE_CREATE", message("website echo", "\"author\":{\"id\":\"" + BOT + "\",\"username\":\"Bridge\"}", ""));
+        assertTrue(host.of("chat.discord").isEmpty());
+    }
+
+    @Test
+    void websiteChatDistinguishesUnsupportedRejectedAndUncertainDiscordDelivery() {
+        host.config.channelId = "";
+        assertEquals("game_only", transport.sendWebsite(UUID.randomUUID(), "Ally", "hello").join());
+        assertTrue(rest.calls.isEmpty());
+
+        host.config.channelId = CHANNEL;
+        String path = "/channels/" + CHANNEL + "/messages";
+        rest.failures.put(path, new DiscordRest.DiscordRestException(path, 403, JsonNull.INSTANCE));
+        assertEquals("partial", transport.sendWebsite(UUID.randomUUID(), "Ally", "hello").join());
+        rest.failures.put(path, new IOException("connection ended before Discord replied"));
+        assertEquals("ambiguous", transport.sendWebsite(UUID.randomUUID(), "Ally", "hello").join());
+        assertEquals(2, rest.calls.size());
+    }
+
+    @Test
+    void discordPrimaryRoleColorUsesHierarchyAndSnowflakeOrder() {
+        transport.start();
+        socket.fire("GUILD_CREATE", "{\"id\":\"" + GUILD + "\",\"roles\":["
+                + "{\"id\":\"43\",\"name\":\"Newer\",\"color\":16777215,\"position\":5},"
+                + "{\"id\":\"42\",\"name\":\"Older\",\"colors\":{\"primary_color\":1193046},\"position\":5}]}");
+        socket.fire("MESSAGE_CREATE", message("hello", "\"author\":{\"id\":\"" + ALICE + "\",\"username\":\"alice\"}",
+                "").replace("[\"42\",\"43\"]", "[\"43\",\"42\"]"));
+        JsonObject chat = host.last("chat.discord");
+        assertEquals("Older", chat.get("roleName").getAsString());
+        assertEquals("#123456", chat.get("roleColor").getAsString());
     }
 
     @Test
