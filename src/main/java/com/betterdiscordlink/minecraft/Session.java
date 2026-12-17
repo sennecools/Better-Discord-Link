@@ -67,7 +67,7 @@ final class Session implements AutoCloseable {
         return bridge;
     }
 
-    String sendWebsiteChat(UUID id, String name, String text) {
+    String sendWebsiteChat(UUID id, String name, String text, JsonObject context) {
         if (closed || bridge.config().disabled()) {
             return "game_only";
         }
@@ -76,7 +76,7 @@ final class Session implements AutoCloseable {
         }
         try {
             if (bridge.config().hub()) {
-                return HubTransport.sendWebsite(bridge, id, name, text);
+                return HubTransport.sendWebsite(bridge, id, name, text, context);
             }
             return DiscordTransport.sendWebsite(bridge, id, name, text).get(WEBSITE_SEND_TIMEOUT_SECONDS, TimeUnit.SECONDS);
         } catch (InterruptedException e) {

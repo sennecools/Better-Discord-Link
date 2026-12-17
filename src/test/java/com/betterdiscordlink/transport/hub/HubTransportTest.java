@@ -3,8 +3,10 @@ package com.betterdiscordlink.transport.hub;
 import com.betterdiscordlink.bridge.Bridge;
 import com.betterdiscordlink.config.Config;
 import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
 import com.google.gson.JsonNull;
 import com.google.gson.JsonObject;
+import com.google.gson.JsonPrimitive;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -66,12 +68,19 @@ class HubTransportTest {
     }
 
     private FakeHub.Peer websiteWelcomed(String session) throws Exception {
+        return websiteWelcomed(session, null);
+    }
+
+    private FakeHub.Peer websiteWelcomed(String session, JsonElement contextFlag) throws Exception {
         FakeHub.Peer peer = hub.accept();
         assertEquals("hello", peer.next().get("type").getAsString());
         JsonObject data = new JsonObject();
         data.addProperty("protocolVersion", 1);
         data.addProperty("session", session);
         data.addProperty("websiteChat", true);
+        if (contextFlag != null) {
+            data.add("websiteChatContext", contextFlag);
+        }
         peer.send("welcome", session, data);
         assertEquals("welcome", host.next().type());
         return peer;
@@ -160,7 +169,9 @@ class HubTransportTest {
         transport.start();
         FakeHub.Peer peer = websiteWelcomed("s1");
         UUID id = UUID.randomUUID();
-        CompletableFuture<String> result = transport.sendWebsite(id, "Visitor", "hello");
+        JsonObject context = new JsonObject();
+        context.addProperty("rank", "Builder");
+        CompletableFuture<String> result = transport.sendWebsite(id, "Visitor", "hello", context);
         assertSame(result, transport.sendWebsite(id, "Another name", "another text"));
         JsonObject frame = nextApp(peer);
         assertEquals("chat.website", frame.get("type").getAsString());
@@ -189,6 +200,51 @@ class HubTransportTest {
         assertEquals(ref, response.getAsJsonObject("data").get("refId").getAsString());
         assertSame(result, transport.sendWebsite(id, "Visitor", "hello"));
         assertEquals("ping", peer.next().get("type").getAsString());
+    }
+
+    @Test
+    void negotiatedWebsiteContextFollowsOnlyItsOwnSend() throws Exception {
+        transport.start();
+        FakeHub.Peer peer = websiteWelcomed("s1", new JsonPrimitive(true));
+        UUID id = UUID.randomUUID();
+        JsonObject context = new JsonObject();
+        context.addProperty("rank", "Builder");
+        JsonObject reply = new JsonObject();
+        reply.addProperty("name", "Ally");
+        reply.addProperty("text", "Hello");
+        reply.addProperty("discordMessageId", "1234567890123456789");
+        context.add("reply", reply);
+        CompletableFuture<String> result = transport.sendWebsite(id, "Visitor", "replying", context);
+        assertSame(result, transport.sendWebsite(id, "Visitor", "duplicate"));
+        assertTrue(transport.send("chat.minecraft", chat("normal")));
+        transport.sendWebsite(UUID.randomUUID(), "Visitor", "plain website message");
+
+        JsonObject quoted = nextApp(peer);
+        assertEquals("chat.website", quoted.get("type").getAsString());
+        assertEquals(context, quoted.getAsJsonObject("data").getAsJsonObject("context"));
+        ack(peer, "s1", quoted);
+        JsonObject normal = nextApp(peer);
+        assertEquals("chat.minecraft", normal.get("type").getAsString());
+        assertFalse(normal.getAsJsonObject("data").has("context"));
+        ack(peer, "s1", normal);
+        JsonObject plain = nextApp(peer);
+        assertEquals("chat.website", plain.get("type").getAsString());
+        assertEquals("plain website message", plain.getAsJsonObject("data").get("text").getAsString());
+        assertFalse(plain.getAsJsonObject("data").has("context"));
+        ack(peer, "s1", plain);
+    }
+
+    @Test
+    void contextFlagMustBeBooleanTrue() throws Exception {
+        transport.start();
+        FakeHub.Peer peer = websiteWelcomed("s1", new JsonPrimitive("true"));
+        JsonObject context = new JsonObject();
+        context.addProperty("rank", "Builder");
+        transport.sendWebsite(UUID.randomUUID(), "Visitor", "hello", context);
+        JsonObject frame = nextApp(peer);
+        assertEquals("chat.website", frame.get("type").getAsString());
+        assertFalse(frame.getAsJsonObject("data").has("context"));
+        ack(peer, "s1", frame);
     }
 
     @Test

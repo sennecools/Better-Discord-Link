@@ -197,12 +197,21 @@ public final class HubTransport implements Transport {
 
     public static String sendWebsite(Bridge bridge, UUID id, String name, String text)
             throws InterruptedException, ExecutionException, TimeoutException {
+        return sendWebsite(bridge, id, name, text, null);
+    }
+
+    public static String sendWebsite(Bridge bridge, UUID id, String name, String text, JsonObject context)
+            throws InterruptedException, ExecutionException, TimeoutException {
         HubTransport transport = ACTIVE.get(bridge);
-        return transport == null ? "game_only" : transport.sendWebsite(id, name, text)
+        return transport == null ? "game_only" : transport.sendWebsite(id, name, text, context)
                 .get(OutboundQueue.policy(WEBSITE_POST).ttlMillis(), TimeUnit.MILLISECONDS);
     }
 
     CompletableFuture<String> sendWebsite(UUID id, String name, String text) {
+        return sendWebsite(id, name, text, null);
+    }
+
+    CompletableFuture<String> sendWebsite(UUID id, String name, String text, JsonObject context) {
         String messageId = id.toString();
         synchronized (lock) {
             WebsitePost existing = websitePosts.get(messageId);
@@ -225,6 +234,9 @@ public final class HubTransport implements Transport {
             data.addProperty("messageId", messageId);
             data.addProperty("name", name);
             data.addProperty("text", text);
+            if (connection.websiteChatContext && context != null) {
+                data.add("context", context.deepCopy());
+            }
             OutboundQueue.Item item = OutboundQueue.item(WEBSITE_POST, UUID.randomUUID().toString(), data, now);
             if (!fitsFrame(item, now) || !queue.offer(item, clock.getAsLong())) {
                 return CompletableFuture.completedFuture("partial");
@@ -512,6 +524,7 @@ public final class HubTransport implements Transport {
         private boolean welcomed;
         private boolean websiteChatAdvertised;
         private boolean websiteChat;
+        private boolean websiteChatContext;
         private volatile boolean ended;
         private boolean overflow;
         private long seqOut;
@@ -898,6 +911,9 @@ public final class HubTransport implements Transport {
                 session = assigned;
                 websiteChat = websiteChatAdvertised
                         && data.get("websiteChat") instanceof JsonPrimitive flag && flag.isBoolean() && flag.getAsBoolean();
+                websiteChatContext = websiteChat
+                        && data.get("websiteChatContext") instanceof JsonPrimitive contextFlag
+                        && contextFlag.isBoolean() && contextFlag.getAsBoolean();
                 welcomed = true;
                 seqIn = envelope.seq();
                 failures = 0;
