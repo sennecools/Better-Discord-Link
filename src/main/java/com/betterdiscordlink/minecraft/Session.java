@@ -7,6 +7,7 @@ import com.betterdiscordlink.core.RemoteCommandPolicy;
 import com.betterdiscordlink.integration.Integrations;
 import com.betterdiscordlink.integration.VanishAdapter;
 import com.betterdiscordlink.transport.discord.DiscordTransport;
+import com.betterdiscordlink.transport.hub.HubTransport;
 import com.google.gson.JsonNull;
 import com.google.gson.JsonObject;
 import java.io.IOException;
@@ -67,13 +68,16 @@ final class Session implements AutoCloseable {
     }
 
     String sendWebsiteChat(UUID id, String name, String text) {
-        if (closed || !bridge.config().discord()) {
+        if (closed || bridge.config().disabled()) {
             return "game_only";
         }
         if (server.isSameThread()) {
             return "partial";
         }
         try {
+            if (bridge.config().hub()) {
+                return HubTransport.sendWebsite(bridge, id, name, text);
+            }
             return DiscordTransport.sendWebsite(bridge, id, name, text).get(WEBSITE_SEND_TIMEOUT_SECONDS, TimeUnit.SECONDS);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();

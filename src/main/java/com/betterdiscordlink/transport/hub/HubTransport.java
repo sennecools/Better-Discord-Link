@@ -18,18 +18,24 @@ import java.net.http.WebSocketHandshakeException;
 import java.nio.ByteBuffer;
 import java.time.Duration;
 import java.util.ArrayDeque;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
-import java.util.concurrent.Executors;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.function.LongSupplier;
 
 public final class HubTransport implements Transport {
@@ -45,6 +51,11 @@ public final class HubTransport implements Transport {
 
     private static final Logger LOG = LoggerFactory.getLogger("BetterDiscordLink/Hub");
     private static final int SEEN_IDS = 4096;
+    private static final int WEBSITE_POST_HISTORY = 4096;
+    private static final String WEBSITE_CAPABILITY = "website_chat";
+    private static final String WEBSITE_POST = "chat.website";
+    private static final Set<String> WEBSITE_STATUSES = Set.of("sent", "partial", "ambiguous", "game_only");
+    private static final Map<Bridge, HubTransport> ACTIVE = new ConcurrentHashMap<>();
 
     interface Host {
         URI endpoint();
@@ -72,6 +83,7 @@ public final class HubTransport implements Transport {
     private final LongSupplier clock;
     private final Object lock = new Object();
     private final OutboundQueue queue = new OutboundQueue();
+    private final Map<String, WebsitePost> websitePosts = new LinkedHashMap<>();
     private final Map<String, Boolean> seen = new LinkedHashMap<>(256, 0.75f, false) {
         @Override
         protected boolean removeEldestEntry(Map.Entry<String, Boolean> eldest) {
@@ -84,6 +96,7 @@ public final class HubTransport implements Transport {
     private Thread writer;
     private Connection current;
     private boolean started;
+    private boolean closing;
     private boolean closed;
     private boolean writing;
     private int failures;
@@ -131,9 +144,15 @@ public final class HubTransport implements Transport {
             }
             started = true;
             http = HttpClient.newBuilder().connectTimeout(timing.welcome()).build();
-            scheduler = Executors.newSingleThreadScheduledExecutor(runnable -> daemon(runnable, "BDL Hub Scheduler"));
+            ScheduledThreadPoolExecutor executor = new ScheduledThreadPoolExecutor(1,
+                    runnable -> daemon(runnable, "BDL Hub Scheduler"));
+            executor.setRemoveOnCancelPolicy(true);
+            scheduler = executor;
             writer = daemon(this::writeLoop, "BDL Hub Writer");
             writer.start();
+            if (host instanceof BridgeHost bridgeHost) {
+                ACTIVE.put(bridgeHost.bridge, this);
+            }
             scheduler.execute(this::connect);
         }
     }
@@ -143,16 +162,13 @@ public final class HubTransport implements Transport {
         Objects.requireNonNull(type, "type");
         Objects.requireNonNull(data, "data");
         OutboundQueue.Policy policy = OutboundQueue.policy(type);
-        if (policy == null) {
+        if (policy == null || WEBSITE_POST.equals(type)) {
             LOG.warn("Refusing to send unsupported hub message type {}", type);
             return false;
         }
         long now = clock.getAsLong();
         OutboundQueue.Item item = OutboundQueue.item(type, UUID.randomUUID().toString(), data.deepCopy(), now);
-        String probe = new Envelope(Envelope.VERSION, type, item.id(), host.serverId(), UUID.randomUUID().toString(),
-                Long.MAX_VALUE, now, item.data()).toJson();
-        if (Envelope.oversized(probe)) {
-            LOG.warn("Dropping {} frame larger than {} bytes", type, Envelope.MAX_FRAME_BYTES);
+        if (!fitsFrame(item, now)) {
             return false;
         }
         synchronized (lock) {
@@ -169,6 +185,78 @@ public final class HubTransport implements Transport {
         }
     }
 
+    private boolean fitsFrame(OutboundQueue.Item item, long now) {
+        String probe = new Envelope(Envelope.VERSION, item.type(), item.id(), host.serverId(),
+                UUID.randomUUID().toString(), Long.MAX_VALUE, now, item.data()).toJson();
+        if (Envelope.oversized(probe)) {
+            LOG.warn("Dropping {} frame larger than {} bytes", item.type(), Envelope.MAX_FRAME_BYTES);
+            return false;
+        }
+        return true;
+    }
+
+    public static String sendWebsite(Bridge bridge, UUID id, String name, String text)
+            throws InterruptedException, ExecutionException, TimeoutException {
+        HubTransport transport = ACTIVE.get(bridge);
+        return transport == null ? "game_only" : transport.sendWebsite(id, name, text)
+                .get(OutboundQueue.policy(WEBSITE_POST).ttlMillis(), TimeUnit.MILLISECONDS);
+    }
+
+    CompletableFuture<String> sendWebsite(UUID id, String name, String text) {
+        String messageId = id.toString();
+        synchronized (lock) {
+            WebsitePost existing = websitePosts.get(messageId);
+            if (existing != null) {
+                return existing.result;
+            }
+            Connection connection = current;
+            if (closing || !welcomed(connection) || !connection.websiteChat) {
+                return CompletableFuture.completedFuture("game_only");
+            }
+            if (websitePosts.size() >= WEBSITE_POST_HISTORY) {
+                var oldest = websitePosts.entrySet().iterator();
+                if (!oldest.next().getValue().result.isDone()) {
+                    return CompletableFuture.completedFuture("partial");
+                }
+                oldest.remove();
+            }
+            long now = clock.getAsLong();
+            JsonObject data = new JsonObject();
+            data.addProperty("messageId", messageId);
+            data.addProperty("name", name);
+            data.addProperty("text", text);
+            OutboundQueue.Item item = OutboundQueue.item(WEBSITE_POST, UUID.randomUUID().toString(), data, now);
+            if (!fitsFrame(item, now) || !queue.offer(item, clock.getAsLong())) {
+                return CompletableFuture.completedFuture("partial");
+            }
+            WebsitePost post = new WebsitePost(item.id());
+            websitePosts.put(messageId, post);
+            connection.pendingWebsitePosts.put(item.id(), post);
+            post.timeout = scheduler.schedule(() -> {
+                synchronized (lock) {
+                    connection.finishWebsitePost(post, post.failureStatus());
+                }
+            }, item.expiresAt() - clock.getAsLong(), TimeUnit.MILLISECONDS);
+            lock.notifyAll();
+            return post.result;
+        }
+    }
+
+    private static final class WebsitePost {
+        private final String frameId;
+        private final CompletableFuture<String> result = new CompletableFuture<>();
+        private boolean dispatched;
+        private ScheduledFuture<?> timeout;
+
+        private WebsitePost(String frameId) {
+            this.frameId = frameId;
+        }
+
+        private String failureStatus() {
+            return dispatched ? "ambiguous" : "partial";
+        }
+    }
+
     @Override
     public boolean connected() {
         synchronized (lock) {
@@ -181,8 +269,15 @@ public final class HubTransport implements Transport {
     public void close() {
         Connection connection;
         synchronized (lock) {
-            if (closed) {
+            if (closing) {
                 return;
+            }
+            closing = true;
+            if (host instanceof BridgeHost bridgeHost) {
+                ACTIVE.remove(bridgeHost.bridge, this);
+            }
+            if (current != null) {
+                current.failWebsitePosts();
             }
             long deadline = System.nanoTime() + timing.drain().toNanos();
             while (welcomed(current) && (writing || queue.size() > 0 || queue.unackedSize() > 0)) {
@@ -324,6 +419,10 @@ public final class HubTransport implements Transport {
             item = queue.poll(clock.getAsLong());
             if (item != null) {
                 queue.sent(item);
+                WebsitePost post = connection.pendingWebsitePosts.get(item.id());
+                if (post != null) {
+                    post.dispatched = true;
+                }
             }
         }
         if (item == null) {
@@ -371,6 +470,7 @@ public final class HubTransport implements Transport {
             data.addProperty("lastRevision", Math.max(0, bridge.revision()));
             JsonArray capabilities = new JsonArray();
             capabilities.add("chat");
+            capabilities.add(WEBSITE_CAPABILITY);
             if (config.globalChat) {
                 capabilities.add("global_chat");
             }
@@ -404,11 +504,14 @@ public final class HubTransport implements Transport {
 
     private final class Connection implements WebSocket.Listener {
         private final ArrayDeque<OutboundQueue.Item> control = new ArrayDeque<>();
+        private final Map<String, WebsitePost> pendingWebsitePosts = new HashMap<>();
         private final StringBuilder partial = new StringBuilder();
         private volatile WebSocket ws;
         private volatile long lastInboundAt;
         private String session = "";
         private boolean welcomed;
+        private boolean websiteChatAdvertised;
+        private boolean websiteChat;
         private volatile boolean ended;
         private boolean overflow;
         private long seqOut;
@@ -418,17 +521,20 @@ public final class HubTransport implements Transport {
 
         @Override
         public void onOpen(WebSocket webSocket) {
+            JsonObject hello = host.hello();
             synchronized (lock) {
                 if (ended || current != this || closed) {
                     webSocket.abort();
                     return;
                 }
                 ws = webSocket;
+                websiteChatAdvertised = hello.get("capabilities") instanceof JsonArray capabilities
+                        && capabilities.contains(new JsonPrimitive(WEBSITE_CAPABILITY));
                 lastInboundAt = clock.getAsLong();
                 welcomeTimer = scheduler.schedule(() -> fail("no welcome within " + timing.welcome(), false),
                         timing.welcome().toMillis(), TimeUnit.MILLISECONDS);
             }
-            control("hello", host.hello());
+            control("hello", hello);
             webSocket.request(1);
         }
 
@@ -542,6 +648,7 @@ public final class HubTransport implements Transport {
                     return;
                 }
                 ended = true;
+                failWebsitePosts();
                 cancelTimers();
                 control.clear();
                 notify = welcomed && !closed;
@@ -650,11 +757,16 @@ public final class HubTransport implements Transport {
                     pong.add("ts", data.has("ts") ? data.get("ts") : new JsonPrimitive(clock.getAsLong()));
                     control("pong", pong);
                 }
-                case "ack" -> settle(data, data.get("ok") instanceof JsonPrimitive p && p.isBoolean() && p.getAsBoolean());
+                case "ack" -> {
+                    if (data.get("ok") instanceof JsonPrimitive p && p.isBoolean()) {
+                        settle(data, p.getAsBoolean());
+                    }
+                }
                 case "error" -> {
                     LOG.warn("Hub reported error {}: {}", string(data, "code"), string(data, "message"));
                     settle(data, false);
                 }
+                case "chat.website.result" -> websiteResult(envelope.id(), data);
                 default -> forward(envelope);
             }
         }
@@ -665,11 +777,67 @@ public final class HubTransport implements Transport {
                 return;
             }
             synchronized (lock) {
+                if (current != this || ended) {
+                    return;
+                }
                 queue.settle(refId);
+                WebsitePost post = pendingWebsitePosts.get(refId);
+                if (!ok && post != null && post.dispatched) {
+                    finishWebsitePost(post, "partial");
+                }
                 lock.notifyAll();
             }
             if (!ok) {
                 LOG.warn("Hub refused frame {}: {}", refId, data.get("error"));
+            }
+        }
+
+        private void websiteResult(String refId, JsonObject data) {
+            synchronized (lock) {
+                if (!websiteChat || ended) {
+                    error(refId, "UNSUPPORTED_TYPE", "website chat was not negotiated");
+                    return;
+                }
+                String messageId = string(data, "messageId");
+                String status = string(data, "status");
+                if (!canonicalUuid(messageId) || status == null || !WEBSITE_STATUSES.contains(status)) {
+                    error(refId, "BAD_DATA", "invalid website chat result");
+                    return;
+                }
+                WebsitePost post = websitePosts.get(messageId);
+                if (post != null && post.dispatched) {
+                    finishWebsitePost(post, status);
+                }
+                ack(refId, null);
+            }
+        }
+
+        private void failWebsitePosts() {
+            for (WebsitePost post : List.copyOf(pendingWebsitePosts.values())) {
+                finishWebsitePost(post, post.failureStatus());
+            }
+        }
+
+        private void finishWebsitePost(WebsitePost post, String status) {
+            if (pendingWebsitePosts.remove(post.frameId) == null) {
+                return;
+            }
+            post.timeout.cancel(false);
+            post.timeout = null;
+            if (post.dispatched) {
+                queue.settle(post.frameId);
+            } else {
+                queue.discard(WEBSITE_POST, post.frameId);
+            }
+            post.result.complete(status);
+            lock.notifyAll();
+        }
+
+        private static boolean canonicalUuid(String value) {
+            try {
+                return value != null && UUID.fromString(value).toString().equals(value);
+            } catch (IllegalArgumentException e) {
+                return false;
             }
         }
 
@@ -728,6 +896,8 @@ public final class HubTransport implements Transport {
                     return;
                 }
                 session = assigned;
+                websiteChat = websiteChatAdvertised
+                        && data.get("websiteChat") instanceof JsonPrimitive flag && flag.isBoolean() && flag.getAsBoolean();
                 welcomed = true;
                 seqIn = envelope.seq();
                 failures = 0;

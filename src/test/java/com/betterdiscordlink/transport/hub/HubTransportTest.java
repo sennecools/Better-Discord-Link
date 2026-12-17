@@ -19,7 +19,9 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.UUID;
 import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
@@ -28,6 +30,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -58,6 +61,18 @@ class HubTransportTest {
         JsonObject hello = peer.next();
         assertEquals("hello", hello.get("type").getAsString());
         peer.welcome(session);
+        assertEquals("welcome", host.next().type());
+        return peer;
+    }
+
+    private FakeHub.Peer websiteWelcomed(String session) throws Exception {
+        FakeHub.Peer peer = hub.accept();
+        assertEquals("hello", peer.next().get("type").getAsString());
+        JsonObject data = new JsonObject();
+        data.addProperty("protocolVersion", 1);
+        data.addProperty("session", session);
+        data.addProperty("websiteChat", true);
+        peer.send("welcome", session, data);
         assertEquals("welcome", host.next().type());
         return peer;
     }
@@ -118,6 +133,102 @@ class HubTransportTest {
         JsonObject chat = nextApp(peer);
         assertEquals("s1", chat.get("session").getAsString());
         assertTrue(chat.get("seq").getAsLong() > 1);
+    }
+
+    @Test
+    void oldHubLeavesWebsiteChatInGameAndContinuesNormalChat() throws Exception {
+        transport.start();
+        FakeHub.Peer peer = welcomed("old");
+        assertEquals("game_only", transport.sendWebsite(UUID.randomUUID(), "Visitor", "hello").getNow(null));
+        assertTrue(transport.send("chat.minecraft", chat("normal")));
+        JsonObject frame = nextApp(peer);
+        assertEquals("chat.minecraft", frame.get("type").getAsString());
+        ack(peer, "old", frame);
+    }
+
+    @Test
+    void welcomeCannotEnableWebsiteChatWithoutAnAdvertisement() throws Exception {
+        host.advertiseWebsiteChat = false;
+        transport.start();
+        FakeHub.Peer peer = websiteWelcomed("unsolicited");
+        assertEquals("game_only", transport.sendWebsite(UUID.randomUUID(), "Visitor", "hello").getNow(null));
+        assertEquals("ping", peer.next().get("type").getAsString());
+    }
+
+    @Test
+    void websiteChatSharesOnePostAndWaitsForItsApplicationResult() throws Exception {
+        transport.start();
+        FakeHub.Peer peer = websiteWelcomed("s1");
+        UUID id = UUID.randomUUID();
+        CompletableFuture<String> result = transport.sendWebsite(id, "Visitor", "hello");
+        assertSame(result, transport.sendWebsite(id, "Another name", "another text"));
+        JsonObject frame = nextApp(peer);
+        assertEquals("chat.website", frame.get("type").getAsString());
+        assertEquals("atm10", frame.get("origin").getAsString());
+        assertEquals("s1", frame.get("session").getAsString());
+        JsonObject payload = frame.getAsJsonObject("data");
+        assertEquals(Set.of("messageId", "name", "text"), payload.keySet());
+        assertEquals(id.toString(), payload.get("messageId").getAsString());
+        assertEquals("Visitor", payload.get("name").getAsString());
+        assertEquals("hello", payload.get("text").getAsString());
+        ack(peer, "s1", frame);
+
+        JsonObject status = new JsonObject();
+        status.addProperty("messageId", id.toString());
+        status.addProperty("status", "sent");
+        String stale = peer.send("chat.website.result", "stale", status);
+        JsonObject error = nextApp(peer);
+        assertEquals("error", error.get("type").getAsString());
+        assertEquals(stale, error.getAsJsonObject("data").get("refId").getAsString());
+        assertFalse(result.isDone());
+
+        String ref = peer.send("chat.website.result", "s1", status);
+        assertEquals("sent", result.get(2, TimeUnit.SECONDS));
+        JsonObject response = nextApp(peer);
+        assertEquals("ack", response.get("type").getAsString());
+        assertEquals(ref, response.getAsJsonObject("data").get("refId").getAsString());
+        assertSame(result, transport.sendWebsite(id, "Visitor", "hello"));
+        assertEquals("ping", peer.next().get("type").getAsString());
+    }
+
+    @Test
+    void inFlightWebsiteChatDisconnectsWithoutReplay() throws Exception {
+        transport.start();
+        FakeHub.Peer first = websiteWelcomed("s1");
+        UUID id = UUID.randomUUID();
+        CompletableFuture<String> result = transport.sendWebsite(id, "Visitor", "hello");
+        assertEquals("chat.website", nextApp(first).get("type").getAsString());
+        first.drop();
+        assertEquals("ambiguous", result.get(2, TimeUnit.SECONDS));
+
+        FakeHub.Peer second = websiteWelcomed("s2");
+        assertSame(result, transport.sendWebsite(id, "Visitor", "hello"));
+        assertEquals("ping", second.next().get("type").getAsString());
+    }
+
+    @Test
+    void unansweredWebsiteChatTimesOutEvenAfterHubAcknowledgesIt() throws Exception {
+        transport = new HubTransport(host, new HubTransport.Timing(FAST.ping(), Duration.ofSeconds(30), FAST.welcome(),
+                FAST.send(), FAST.backoffBase(), FAST.backoffMax(), FAST.drain()), System::currentTimeMillis);
+        transport.start();
+        FakeHub.Peer peer = websiteWelcomed("s1");
+        UUID id = UUID.randomUUID();
+        CompletableFuture<String> result = transport.sendWebsite(id, "Visitor", "hello");
+        JsonObject frame = nextApp(peer);
+        assertEquals("chat.website", frame.get("type").getAsString());
+        ack(peer, "s1", frame);
+
+        assertEquals("ambiguous", result.get(7, TimeUnit.SECONDS));
+        assertTrue(transport.connected());
+        assertSame(result, transport.sendWebsite(id, "Visitor", "hello"));
+        JsonObject late = new JsonObject();
+        late.addProperty("messageId", id.toString());
+        late.addProperty("status", "sent");
+        String ref = peer.send("chat.website.result", "s1", late);
+        JsonObject response = nextApp(peer);
+        assertEquals("ack", response.get("type").getAsString());
+        assertEquals(ref, response.getAsJsonObject("data").get("refId").getAsString());
+        assertEquals("ambiguous", result.getNow(null));
     }
 
     @Test
@@ -456,7 +567,7 @@ class HubTransportTest {
             assertEquals(0, data.get("lastRevision").getAsLong());
             Set<String> capabilities = new TreeSet<>();
             data.getAsJsonArray("capabilities").forEach(e -> capabilities.add(e.getAsString()));
-            assertEquals(new TreeSet<>(Set.of("chat", "global_chat", "verify", "console", "events")), capabilities);
+            assertEquals(Set.of("chat", "global_chat", "verify", "console", "events", "website_chat"), capabilities);
         } finally {
             bridge.close();
         }
@@ -499,6 +610,7 @@ class HubTransportTest {
         private final BlockingQueue<Received> received = new LinkedBlockingQueue<>();
         final Semaphore disconnects = new Semaphore(0);
         volatile RuntimeException failNext;
+        boolean advertiseWebsiteChat = true;
 
         TestHost(URI uri) {
             this.uri = uri;
@@ -534,6 +646,11 @@ class HubTransportTest {
             JsonObject data = new JsonObject();
             data.addProperty("protocolVersion", 1);
             data.addProperty("lastRevision", 0);
+            if (advertiseWebsiteChat) {
+                JsonArray capabilities = new JsonArray();
+                capabilities.add("website_chat");
+                data.add("capabilities", capabilities);
+            }
             return data;
         }
 

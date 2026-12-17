@@ -28,17 +28,18 @@ final class OutboundQueue {
 
     private static final long SECOND = 1000L;
     private static final long MINUTE = 60 * SECOND;
-    private static final Map<String, Policy> POLICIES = Map.of(
-            "state.resync", new Policy(Lane.HIGH, 30 * SECOND, true, false),
-            "challenge.reserve", new Policy(Lane.HIGH, 30 * SECOND, true, false),
-            "challenge.bind", new Policy(Lane.HIGH, 5 * MINUTE, false, false),
-            "challenge.cancel", new Policy(Lane.HIGH, 5 * MINUTE, false, false),
-            "sync.result", new Policy(Lane.HIGH, 10 * MINUTE, false, false),
-            "server.event", new Policy(Lane.NORMAL, 5 * MINUTE, false, false),
-            "chat.minecraft", new Policy(Lane.NORMAL, 30 * SECOND, false, false),
-            "server.status", new Policy(Lane.LOW, MINUTE, false, true),
-            "server.command.result", new Policy(Lane.NORMAL, 5 * MINUTE, false, false),
-            "console.batch", new Policy(Lane.LOW, MINUTE, false, false));
+    private static final Map<String, Policy> POLICIES = Map.ofEntries(
+            Map.entry("state.resync", new Policy(Lane.HIGH, 30 * SECOND, true, false)),
+            Map.entry("challenge.reserve", new Policy(Lane.HIGH, 30 * SECOND, true, false)),
+            Map.entry("challenge.bind", new Policy(Lane.HIGH, 5 * MINUTE, false, false)),
+            Map.entry("challenge.cancel", new Policy(Lane.HIGH, 5 * MINUTE, false, false)),
+            Map.entry("sync.result", new Policy(Lane.HIGH, 10 * MINUTE, false, false)),
+            Map.entry("server.event", new Policy(Lane.NORMAL, 5 * MINUTE, false, false)),
+            Map.entry("chat.minecraft", new Policy(Lane.NORMAL, 30 * SECOND, false, false)),
+            Map.entry("chat.website", new Policy(Lane.NORMAL, 5 * SECOND, true, false)),
+            Map.entry("server.status", new Policy(Lane.LOW, MINUTE, false, true)),
+            Map.entry("server.command.result", new Policy(Lane.NORMAL, 5 * MINUTE, false, false)),
+            Map.entry("console.batch", new Policy(Lane.LOW, MINUTE, false, false)));
 
     private final Map<Lane, ArrayDeque<Item>> lanes = new EnumMap<>(Lane.class);
     private final Map<Lane, Integer> capacities = new EnumMap<>(Lane.class);
@@ -122,6 +123,10 @@ final class OutboundQueue {
 
     boolean settle(String id) {
         return unacked.remove(id) != null;
+    }
+
+    void discard(String type, String id) {
+        lanes.get(POLICIES.get(type).lane()).removeIf(item -> item.id().equals(id));
     }
 
     /** Requeues unacknowledged frames ahead of newer ones and drops everything bound to the lost session. */
