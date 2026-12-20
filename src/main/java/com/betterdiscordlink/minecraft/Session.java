@@ -148,7 +148,11 @@ final class Session implements AutoCloseable {
     }
 
     boolean chat(ServerPlayer player, String text, boolean global, String kind) {
-        JsonObject data = chatPayload(player, text, global && bridge.globalEnabled(), kind);
+        boolean enabled = global && bridge.globalEnabled();
+        if (!enabled) {
+            return false;
+        }
+        JsonObject data = chatPayload(player, text, true, kind);
         if (data == null) {
             return false;
         }
@@ -177,6 +181,14 @@ final class Session implements AutoCloseable {
 
     void announcement(ServerPlayer sender, String text, String kind) {
         chat(sender, text, sender == null || bridge.global(sender.getUUID()), kind);
+    }
+
+    void maintenance(boolean enabled, String message) {
+        String detail = enabled
+                ? "Maintenance mode enabled: " + (message == null || message.isBlank()
+                        ? "Server is currently in maintenance mode. Please check Discord for updates!" : message)
+                : "Maintenance mode disabled; the server is open again.";
+        event("maintenance", null, detail, null, null);
     }
 
     boolean hidden(ServerPlayer player) {
@@ -213,8 +225,17 @@ final class Session implements AutoCloseable {
     private void handle(String type, JsonObject data) {
         switch (type) {
             case "chat.discord" -> {
+                if (!bridge.globalEnabled()) {
+                    return;
+                }
                 WebsiteChat.publishDiscord(data, bridge.config().serverId);
-                server.getPlayerList().broadcastSystemMessage(ChatFormat.discord(data), false);
+                Component line = ChatFormat.discord(data);
+                for (ServerPlayer player : server.getPlayerList().getPlayers()) {
+                    if (bridge.global(player.getUUID())) {
+                        player.sendSystemMessage(line);
+                    }
+                }
+                server.sendSystemMessage(line);
             }
             case "chat.remote" -> {
                 Component line = ChatFormat.remote(data);

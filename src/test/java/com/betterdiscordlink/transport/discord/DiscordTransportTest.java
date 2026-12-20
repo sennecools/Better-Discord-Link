@@ -181,7 +181,8 @@ class DiscordTransportTest {
         assertEquals("PUT", registrations.get(0).method());
         JsonArray commands = registrations.get(0).body().getAsJsonArray();
         assertEquals("verify", commands.get(0).getAsJsonObject().get("name").getAsString());
-        assertEquals("list", commands.get(1).getAsJsonObject().get("name").getAsString());
+        assertEquals("unlink", commands.get(1).getAsJsonObject().get("name").getAsString());
+        assertEquals("list", commands.get(2).getAsJsonObject().get("name").getAsString());
         socket.fire(Gateway.DISCONNECTED, "{}");
         assertFalse(transport.connected());
         assertEquals(1, host.disconnects);
@@ -488,8 +489,8 @@ class DiscordTransportTest {
         JsonArray commands = rest.to("/applications/").get(0).body().getAsJsonArray();
         List<String> names = new ArrayList<>();
         commands.forEach(c -> names.add(c.getAsJsonObject().get("name").getAsString()));
-        assertEquals(List.of("verify", "list", "online", "staff-verify", "staff-unverify"), names);
-        assertEquals("32", commands.get(3).getAsJsonObject().get("default_member_permissions").getAsString());
+        assertEquals(List.of("verify", "unlink", "list", "online", "staff-verify", "staff-unverify"), names);
+        assertEquals("32", commands.get(4).getAsJsonObject().get("default_member_permissions").getAsString());
     }
 
     @Test
@@ -514,6 +515,58 @@ class DiscordTransportTest {
         Call grant = rest.to("/guilds/" + GUILD + "/members/" + ALICE + "/roles/").get(0);
         assertEquals("PUT", grant.method());
         assertEquals("/guilds/" + GUILD + "/members/" + ALICE + "/roles/" + VERIFIED, grant.path());
+    }
+
+    @Test
+    void verifiedRoleFailureIsReportedAfterPendingStatus() {
+        host.config.verifiedRoleId = VERIFIED;
+        rest.failures.put("/guilds/" + GUILD + "/members/" + ALICE + "/roles/" + VERIFIED,
+                new IllegalStateException("HTTP 403"));
+        transport.start();
+        ready();
+        linkSteve();
+        Call reply = rest.to("/interactions/").get(0);
+        assertTrue(content(reply).contains("pending"), content(reply));
+        Call update = rest.to("/webhooks/").get(0);
+        assertTrue(content(update).contains("failed"), content(update));
+    }
+
+    @Test
+    void chatWithGlobalDisabledIsNotRelayedToDiscord() {
+        transport.start();
+        host.config.webhookUrl = "https://discord.com/api/webhooks/1/abc";
+        JsonObject data = chat("hidden");
+        data.addProperty("global", false);
+        assertTrue(transport.send("chat.minecraft", data));
+        assertTrue(rest.to("/channels/" + CHANNEL + "/messages").isEmpty());
+        assertTrue(rest.webhooks.isEmpty());
+        host.config.webhookUrl = "";
+        assertTrue(transport.send("chat.minecraft", data));
+        assertTrue(rest.to("/channels/" + CHANNEL + "/messages").isEmpty());
+    }
+
+    @Test
+    void selfUnlinkRequiresConfirmationAndRemovesVerifiedRole() {
+        host.config.verifiedRoleId = VERIFIED;
+        transport.start();
+        ready();
+        linkSteve();
+        socket.fire("INTERACTION_CREATE", interaction("unlink", null));
+        assertNotNull(host.snapshot.links().get(STEVE));
+        Call prompt = rest.to("/interactions/").get(rest.to("/interactions/").size() - 1);
+        JsonObject data = prompt.body().getAsJsonObject().getAsJsonObject("data");
+        assertTrue(content(prompt).contains("Unlink your Discord account from **Steve**"), content(prompt));
+        JsonArray buttons = data.getAsJsonArray("components").get(0).getAsJsonObject().getAsJsonArray("components");
+        assertEquals("bdl:unlink:confirm", buttons.get(0).getAsJsonObject().get("custom_id").getAsString());
+        assertEquals("bdl:unlink:cancel", buttons.get(1).getAsJsonObject().get("custom_id").getAsString());
+
+        socket.fire("INTERACTION_CREATE", componentInteraction("bdl:unlink:cancel"));
+        assertNotNull(host.snapshot.links().get(STEVE));
+
+        socket.fire("INTERACTION_CREATE", componentInteraction("bdl:unlink:confirm"));
+        assertNull(host.snapshot.links().get(STEVE));
+        List<Call> role = rest.to("/guilds/" + GUILD + "/members/" + ALICE + "/roles/" + VERIFIED);
+        assertEquals(List.of("PUT", "DELETE"), role.stream().map(Call::method).toList());
     }
 
     @Test
@@ -620,6 +673,12 @@ class DiscordTransportTest {
         String options = code == null ? "" : ",\"options\":[{\"name\":\"code\",\"type\":3,\"value\":\"" + code + "\"}]";
         return "{\"id\":\"900\",\"token\":\"tok\",\"type\":2,\"guild_id\":\"" + GUILD + "\",\"member\":{\"roles\":[\"42\"],"
                 + "\"user\":{\"id\":\"" + ALICE + "\",\"username\":\"alice\"}},\"data\":{\"name\":\"" + name + "\"" + options + "}}";
+    }
+
+    private static String componentInteraction(String customId) {
+        return "{\"id\":\"902\",\"token\":\"tok2\",\"type\":3,\"guild_id\":\"" + GUILD + "\",\"member\":{\"roles\":[\"42\"],"
+                + "\"user\":{\"id\":\"" + ALICE + "\",\"username\":\"alice\"}},\"data\":{\"custom_id\":\""
+                + customId + "\",\"component_type\":2}}";
     }
 
     private static String message(String content, String author, String extra) {

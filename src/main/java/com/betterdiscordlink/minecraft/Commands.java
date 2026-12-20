@@ -1,6 +1,7 @@
 package com.betterdiscordlink.minecraft;
 
 import com.betterdiscordlink.bridge.Bridge;
+import com.betterdiscordlink.config.Config;
 import com.betterdiscordlink.core.IdentitySnapshot;
 import com.google.gson.JsonObject;
 import com.mojang.brigadier.CommandDispatcher;
@@ -28,7 +29,11 @@ final class Commands {
         dispatcher.register(net.minecraft.commands.Commands.literal("bdl")
                 .requires(Commands::isOperator)
                 .then(net.minecraft.commands.Commands.literal("status").executes(Commands::status))
-                .then(net.minecraft.commands.Commands.literal("reload").executes(Commands::reload)));
+                .then(net.minecraft.commands.Commands.literal("reload").executes(Commands::reload))
+                .then(net.minecraft.commands.Commands.literal("maintenance")
+                        .then(net.minecraft.commands.Commands.literal("on").executes(context -> maintenance(context, true)))
+                        .then(net.minecraft.commands.Commands.literal("off").executes(context -> maintenance(context, false)))
+                        .then(net.minecraft.commands.Commands.literal("status").executes(Commands::maintenanceStatus))));
         dispatcher.register(net.minecraft.commands.Commands.literal("discord").executes(Commands::discord));
         dispatcher.register(net.minecraft.commands.Commands.literal("verify")
                 .executes(Commands::verify)
@@ -91,6 +96,23 @@ final class Commands {
 
     private static int reload(CommandContext<CommandSourceStack> context) {
         reply(context, RuntimeBridge.reload(), true);
+        return 1;
+    }
+
+    private static int maintenance(CommandContext<CommandSourceStack> context, boolean enabled) {
+        if (!RuntimeBridge.setMaintenance(enabled)) {
+            return fail(context, "Could not save maintenance mode; see the server log.");
+        }
+        reply(context, "Maintenance mode " + (enabled ? "enabled" : "disabled") + ".", true);
+        return 1;
+    }
+
+    private static int maintenanceStatus(CommandContext<CommandSourceStack> context) {
+        Config config = RuntimeBridge.maintenanceConfig();
+        if (config == null) {
+            return fail(context, "Maintenance mode status is unavailable: Better Discord Link is not loaded.");
+        }
+        reply(context, "Maintenance mode: " + (config.maintenanceMode ? "enabled" : "disabled"), false);
         return 1;
     }
 

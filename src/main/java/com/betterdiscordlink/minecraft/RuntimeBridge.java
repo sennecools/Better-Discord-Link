@@ -20,6 +20,7 @@ public final class RuntimeBridge {
     private static String mcVersion;
     private static volatile Session session;
     private static volatile State state = State.STARTING;
+    private static volatile Config maintenanceConfig;
     private static volatile String mode = Config.MODE_DISABLED;
     private static boolean running;
 
@@ -72,6 +73,35 @@ public final class RuntimeBridge {
     public static boolean admissionBlocked() {
         State current = state;
         return current == State.STARTING || current == State.FAILED;
+    }
+
+    public static Config maintenanceConfig() {
+        return maintenanceConfig;
+    }
+
+    static synchronized boolean setMaintenance(boolean enabled) {
+        Config current = maintenanceConfig;
+        if (server == null || directory == null || current == null) {
+            return false;
+        }
+        boolean was = current.maintenanceMode;
+        try {
+            current.setMaintenanceMode(directory, enabled);
+        } catch (IOException | RuntimeException e) {
+            LOGGER.error("Better Discord Link could not save maintenance mode ({})", e.getClass().getName());
+            return false;
+        }
+        if (was != enabled) {
+            Session currentSession = session;
+            if (currentSession != null) {
+                try {
+                    currentSession.maintenance(enabled, current.maintenanceMessage);
+                } catch (RuntimeException e) {
+                    LOGGER.error("Better Discord Link could not announce maintenance mode ({})", e.getClass().getName());
+                }
+            }
+        }
+        return true;
     }
 
     static synchronized String reload() {
@@ -154,6 +184,7 @@ public final class RuntimeBridge {
 
 
     private static void boot() {
+        maintenanceConfig = null;
         Config config;
         try {
             config = Config.load(directory);
@@ -161,6 +192,7 @@ public final class RuntimeBridge {
             fail("Better Discord Link could not load " + Config.FILE_NAME + " in " + directory, e);
             return;
         }
+        maintenanceConfig = config;
         if (config.disabled()) {
             mode = Config.MODE_DISABLED;
             state = State.DISABLED;
@@ -195,6 +227,7 @@ public final class RuntimeBridge {
 
     private static void shutdown() {
         state = State.STARTING;
+        maintenanceConfig = null;
         Session current = session;
         session = null;
         if (current != null) {

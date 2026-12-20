@@ -8,6 +8,7 @@ import com.betterdiscordlink.core.RankText;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import com.google.gson.JsonPrimitive;
 
 import java.math.BigInteger;
 import java.nio.ByteBuffer;
@@ -388,6 +389,9 @@ public final class DiscordTransport implements Transport {
         options.add(code);
         JsonArray commands = new JsonArray();
         commands.add(command("verify", "Link your Minecraft account", options));
+        JsonArray unlinkOptions = new JsonArray();
+        unlinkOptions.add(option(5, "confirm", "Skip the confirmation prompt", false));
+        commands.add(command("unlink", "Unlink your Minecraft account", unlinkOptions));
         commands.add(command("list", "Show who is online on the Minecraft server", null));
         commands.add(command("online", "Show online players and server performance", null));
         JsonArray staffVerify = new JsonArray();
@@ -474,7 +478,8 @@ public final class DiscordTransport implements Transport {
     private void interaction(JsonObject d) {
         String id = Json.str(d, "id");
         String token = Json.str(d, "token");
-        if (Json.num(d, "type", 0) != 2 || id == null || token == null) {
+        long kind = Json.num(d, "type", 0);
+        if ((kind != 2 && kind != 3) || id == null || token == null) {
             return;
         }
         JsonObject data = Json.obj(d, "data");
@@ -484,8 +489,13 @@ public final class DiscordTransport implements Transport {
             reply(id, token, "This command only works in the server's Discord.", true);
             return;
         }
+        if (kind == 3) {
+            component(id, token, userId, data);
+            return;
+        }
         switch (String.valueOf(Json.str(data, "name"))) {
             case "verify" -> verify(id, token, userId, member, data);
+            case "unlink" -> selfUnlink(id, token, userId, data);
             case "list" -> reply(id, token, playerList(), false);
             case "online" -> reply(id, token, onlineSummary(), false);
             case "staff-verify", "staff-unverify" -> {
@@ -499,6 +509,15 @@ public final class DiscordTransport implements Transport {
             }
             default -> {
             }
+        }
+    }
+
+    private void component(String id, String token, String userId, JsonObject data) {
+        String customId = Json.str(data, "custom_id");
+        if ("bdl:unlink:cancel".equals(customId)) {
+            reply(id, token, "Unlink cancelled.", true);
+        } else if ("bdl:unlink:confirm".equals(customId)) {
+            unlinkAndReply(id, token, authority.unlink(link -> link.discordId().equals(userId)));
         }
     }
 
@@ -522,6 +541,16 @@ public final class DiscordTransport implements Transport {
             }
         }
         return null;
+    }
+
+    private static boolean optionBoolean(JsonObject data, String name) {
+        for (JsonElement option : Json.arr(data, "options")) {
+            if (option.isJsonObject() && name.equals(Json.str(option.getAsJsonObject(), "name"))) {
+                JsonElement value = option.getAsJsonObject().get("value");
+                return value instanceof JsonPrimitive primitive && primitive.isBoolean() && primitive.getAsBoolean();
+            }
+        }
+        return false;
     }
 
     private void staffVerify(String id, String token, JsonObject data) {
@@ -548,14 +577,15 @@ public final class DiscordTransport implements Transport {
                 MojangProfiles.Profile found = profile.get();
                 LocalAuthority.Verification result = authority.assign(found.uuid(), found.name(), discordId, roles);
                 if (result.outcome() == LocalAuthority.Outcome.LINKED) {
-                    verifiedRole("PUT", discordId);
+                    followUpWithRole(token, "Linked **" + DiscordText.escape(found.name()) + "** to <@" + discordId + ">.",
+                            "PUT", discordId, "Verified role added.");
+                } else {
+                    followUp(token, switch (result.outcome()) {
+                        case ALREADY_LINKED -> "That Minecraft account or Discord member is already linked. Unlink it first.";
+                        case BANNED -> "That Discord member is banned.";
+                        default -> "Linking is temporarily unavailable. Try again in a moment.";
+                    });
                 }
-                followUp(token, switch (result.outcome()) {
-                    case LINKED -> "Linked **" + DiscordText.escape(found.name()) + "** to <@" + discordId + ">.";
-                    case ALREADY_LINKED -> "That Minecraft account or Discord member is already linked. Unlink it first.";
-                    case BANNED -> "That Discord member is banned.";
-                    default -> "Linking is temporarily unavailable. Try again in a moment.";
-                });
             }
         }));
     }
@@ -564,7 +594,7 @@ public final class DiscordTransport implements Transport {
         String name = optionValue(data, "minecraft");
         String discordId = optionValue(data, "user");
         if (discordId != null) {
-            reply(id, token, unlinked(authority.unlink(link -> link.discordId().equals(discordId))), true);
+            unlinkAndReply(id, token, authority.unlink(link -> link.discordId().equals(discordId)));
             return;
         }
         if (!MojangProfiles.validName(name)) {
@@ -573,7 +603,7 @@ public final class DiscordTransport implements Transport {
         }
         String lower = name.toLowerCase(Locale.ROOT);
         if (host.snapshot().links().values().stream().anyMatch(link -> link.lastName().toLowerCase(Locale.ROOT).equals(lower))) {
-            reply(id, token, unlinked(authority.unlink(link -> link.lastName().toLowerCase(Locale.ROOT).equals(lower))), true);
+            unlinkAndReply(id, token, authority.unlink(link -> link.lastName().toLowerCase(Locale.ROOT).equals(lower)));
             return;
         }
         defer(id, token);
@@ -584,31 +614,139 @@ public final class DiscordTransport implements Transport {
                 return;
             }
             UUID uuid = profile.map(MojangProfiles.Profile::uuid).orElse(null);
-            followUp(token, unlinked(uuid == null ? List.of() : authority.unlink(link -> link.uuid().equals(uuid))));
+            List<IdentitySnapshot.Link> removed = uuid == null ? List.of() : authority.unlink(link -> link.uuid().equals(uuid));
+            followUpUnlinked(token, removed);
         }));
     }
 
-    private String unlinked(List<IdentitySnapshot.Link> removed) {
-        if (removed.isEmpty()) {
-            return "No linked account matched.";
+    private void selfUnlink(String id, String token, String userId, JsonObject data) {
+        if (optionBoolean(data, "confirm")) {
+            unlinkAndReply(id, token, authority.unlink(link -> link.discordId().equals(userId)));
+            return;
         }
-        Set<String> stillLinked = authority.linkedDiscordIds();
+        List<IdentitySnapshot.Link> links = host.snapshot().links().values().stream()
+                .filter(link -> link.discordId().equals(userId))
+                .toList();
+        if (links.isEmpty()) {
+            reply(id, token, "Your Discord account is not linked to a Minecraft account.", true);
+            return;
+        }
+        List<String> names = new ArrayList<>();
+        for (IdentitySnapshot.Link link : links) {
+            names.add("**" + DiscordText.escape(link.lastName().isEmpty() ? link.uuid().toString() : link.lastName()) + "**");
+        }
+        JsonArray components = new JsonArray();
+        JsonObject row = new JsonObject();
+        row.addProperty("type", 1);
+        JsonArray buttons = new JsonArray();
+        buttons.add(button(4, "bdl:unlink:confirm", "Confirm unlink"));
+        buttons.add(button(2, "bdl:unlink:cancel", "Cancel"));
+        row.add("components", buttons);
+        components.add(row);
+        reply(id, token, "Unlink your Discord account from " + String.join(", ", names)
+                + "? This also removes your verified role.", true, components);
+    }
+
+    private static JsonObject button(int style, String customId, String label) {
+        JsonObject button = new JsonObject();
+        button.addProperty("type", 2);
+        button.addProperty("style", style);
+        button.addProperty("label", label);
+        button.addProperty("custom_id", customId);
+        return button;
+    }
+
+    private void unlinkAndReply(String id, String token, List<IdentitySnapshot.Link> removed) {
+        if (removed.isEmpty()) {
+            reply(id, token, "No linked account matched.", true);
+            return;
+        }
+        String base = unlinkedMessage(removed);
+        List<String> removals = roleRemovals(removed);
+        if (removals.isEmpty()) {
+            reply(id, token, base, true);
+            return;
+        }
+        reply(id, token, base + " Verified role sync is pending.", true);
+        for (String target : removals) {
+            syncVerifiedRole("DELETE", target, ok -> followUp(token, ok
+                    ? base + " Verified role removed from <@" + target + ">."
+                    : base + " Verified role sync failed; check the bot's role permissions or remove the role manually."));
+        }
+    }
+
+    private void followUpUnlinked(String token, List<IdentitySnapshot.Link> removed) {
+        if (removed.isEmpty()) {
+            followUp(token, "No linked account matched.");
+            return;
+        }
+        String base = unlinkedMessage(removed);
+        List<String> removals = roleRemovals(removed);
+        if (removals.isEmpty()) {
+            followUp(token, base);
+            return;
+        }
+        followUp(token, base + " Verified role sync is pending.");
+        for (String target : removals) {
+            syncVerifiedRole("DELETE", target, ok -> followUp(token, ok
+                    ? base + " Verified role removed from <@" + target + ">."
+                    : base + " Verified role sync failed; check the bot's role permissions or remove the role manually."));
+        }
+    }
+
+    private String unlinkedMessage(List<IdentitySnapshot.Link> removed) {
         List<String> names = new ArrayList<>();
         for (IdentitySnapshot.Link link : removed) {
             names.add("**" + DiscordText.escape(link.lastName().isEmpty() ? link.uuid().toString() : link.lastName()) + "**");
-            if (!stillLinked.contains(link.discordId())) {
-                verifiedRole("DELETE", link.discordId());
-            }
         }
         return "Unlinked " + String.join(", ", names) + ".";
     }
 
-    private void verifiedRole(String method, String discordId) {
-        Config config = host.config();
-        if (!blank(config.verifiedRoleId)) {
-            call(method, "/guilds/" + config.guildId + "/members/" + discordId + "/roles/" + config.verifiedRoleId, null, result -> {
-            });
+    private List<String> roleRemovals(List<IdentitySnapshot.Link> removed) {
+        if (blank(host.config().verifiedRoleId)) {
+            return List.of();
         }
+        Set<String> stillLinked = authority.linkedDiscordIds();
+        List<String> targets = new ArrayList<>();
+        for (IdentitySnapshot.Link link : removed) {
+            if (!stillLinked.contains(link.discordId()) && !targets.contains(link.discordId())) {
+                targets.add(link.discordId());
+            }
+        }
+        return targets;
+    }
+
+    private void replyWithRole(String id, String token, String base, String method, String discordId, String success) {
+        if (blank(host.config().verifiedRoleId)) {
+            reply(id, token, base, true);
+            return;
+        }
+        reply(id, token, base + " Verified role sync is pending.", true);
+        syncVerifiedRole(method, discordId, ok -> followUp(token, ok
+                ? base + " " + success
+                : base + " Verified role sync failed; check the bot's role permissions or update the role manually."));
+    }
+
+    private void followUpWithRole(String token, String base, String method, String discordId, String success) {
+        if (blank(host.config().verifiedRoleId)) {
+            followUp(token, base);
+            return;
+        }
+        followUp(token, base + " Verified role sync is pending.");
+        syncVerifiedRole(method, discordId, ok -> followUp(token, ok
+                ? base + " " + success
+                : base + " Verified role sync failed; check the bot's role permissions or update the role manually."));
+    }
+
+    private void syncVerifiedRole(String method, String discordId, Consumer<Boolean> onResult) {
+        Config config = host.config();
+        if (blank(config.verifiedRoleId) || rest == null) {
+            post(() -> onResult.accept(true));
+            return;
+        }
+        String path = "/guilds/" + config.guildId + "/members/" + discordId + "/roles/" + config.verifiedRoleId;
+        track(rest.request(method, path, null), method + " verified role")
+                .whenComplete((result, error) -> post(() -> onResult.accept(error == null)));
     }
 
     private void verify(String id, String token, String userId, JsonObject member, JsonObject data) {
@@ -624,17 +762,19 @@ public final class DiscordTransport implements Transport {
             return;
         }
         LocalAuthority.Verification result = authority.verify(userId, code, Json.strings(Json.arr(member, "roles")));
-        if (result.outcome() == LocalAuthority.Outcome.LINKED) {
-            verifiedRole("PUT", userId);
-        }
-        reply(id, token, switch (result.outcome()) {
+        String base = switch (result.outcome()) {
             case LINKED -> "Linked to **" + DiscordText.escape(result.name()) + "**. You can join the server now.";
             case INVALID -> "That code is invalid or expired. Join the server again to get a new code.";
             case RATE_LIMITED -> "Too many attempts. Try again in a minute.";
             case ALREADY_LINKED -> "Your Discord account is already linked to another Minecraft account.";
             case BANNED -> "You cannot link an account right now.";
             case UNAVAILABLE -> "Linking is temporarily unavailable. Try again in a moment.";
-        }, true);
+        };
+        if (result.outcome() == LocalAuthority.Outcome.LINKED) {
+            replyWithRole(id, token, base, "PUT", userId, "Verified role added.");
+        } else {
+            reply(id, token, base, true);
+        }
     }
 
     private String playerList() {
@@ -680,12 +820,19 @@ public final class DiscordTransport implements Transport {
     }
 
     private void reply(String id, String token, String content, boolean ephemeral) {
+        reply(id, token, content, ephemeral, null);
+    }
+
+    private void reply(String id, String token, String content, boolean ephemeral, JsonArray components) {
         JsonObject data = new JsonObject();
         data.addProperty("content", content);
         if (ephemeral) {
             data.addProperty("flags", EPHEMERAL);
         }
         data.add("allowed_mentions", noMentions());
+        if (components != null) {
+            data.add("components", components);
+        }
         JsonObject body = new JsonObject();
         body.addProperty("type", 4);
         body.add("data", data);
@@ -845,6 +992,9 @@ public final class DiscordTransport implements Transport {
     }
 
     private void relayChat(JsonObject d) {
+        if (d.get("global") instanceof JsonPrimitive flag && flag.isBoolean() && !flag.getAsBoolean()) {
+            return;
+        }
         String text = DiscordText.plain(Json.str(d, "text")).strip();
         if (text.isEmpty()) {
             return;

@@ -108,6 +108,7 @@ final class DiscordText {
             case "leave" -> "📤 " + name + " left the game";
             case "death" -> "💀 " + (body != null ? body : name + " died");
             case "advancement" -> advancement(name, data, body);
+            case "maintenance" -> "🛠 " + (body != null ? body : "Maintenance mode changed");
             default -> body;
         };
     }

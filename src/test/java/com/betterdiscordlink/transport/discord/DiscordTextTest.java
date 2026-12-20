@@ -59,6 +59,8 @@ class DiscordTextTest {
         advancement.addProperty("advancementTitle", "Diamonds!");
         advancement.addProperty("advancementDesc", "Acquire diamonds");
         assertEquals("🏆 **Steve** has made the advancement **Diamonds!**\n-# Acquire diamonds", DiscordText.event(advancement));
+        assertEquals("🛠 Maintenance mode enabled: Back soon",
+                DiscordText.event(event("maintenance", null, "Maintenance mode enabled: Back soon")));
         assertNull(DiscordText.event(event("unknown", "Steve", null)));
     }
 

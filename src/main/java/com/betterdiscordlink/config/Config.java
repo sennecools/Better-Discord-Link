@@ -2,7 +2,10 @@ package com.betterdiscordlink.config;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
 import com.google.gson.JsonParseException;
+import com.google.gson.JsonParser;
 
 import java.io.IOException;
 import java.io.Reader;
@@ -29,6 +32,7 @@ public final class Config {
     public static final String AVATAR_3D = "3d";
     public static final String AVATAR_2D = "2d";
     public static final List<String> DEFAULT_REMOTE_PREFIXES = List.of("list", "tps", "say", "whitelist", "kick", "bdl");
+    public static final String DEFAULT_MAINTENANCE_MESSAGE = "Server is currently in maintenance mode. Please check Discord for updates!";
 
     private static final Set<String> MODES = Set.of(MODE_DISABLED, MODE_HUB, MODE_DISCORD);
     private static final Pattern SNOWFLAKE = Pattern.compile("\\d{17,20}");
@@ -60,6 +64,9 @@ public final class Config {
     public String verifiedRoleId = "";
     public String avatarStyle = AVATAR_3D;
     public RemoteCommands remoteCommands = new RemoteCommands();
+    public volatile boolean maintenanceMode = false;
+    public String maintenanceMessage = DEFAULT_MAINTENANCE_MESSAGE;
+    public boolean allowOpsDuringMaintenance = true;
 
     public static final class RemoteCommands {
         public boolean enabled = false;
@@ -89,6 +96,23 @@ public final class Config {
             throw new IOException("Invalid " + FILE_NAME + ": " + String.join("; ", problems));
         }
         return config;
+    }
+
+    public void setMaintenanceMode(Path directory, boolean enabled) throws IOException {
+        Path file = directory.resolve(FILE_NAME);
+        JsonObject json;
+        try (Reader reader = Files.newBufferedReader(file, StandardCharsets.UTF_8)) {
+            JsonElement parsed = JsonParser.parseReader(reader);
+            if (parsed == null || !parsed.isJsonObject()) {
+                throw new IOException(FILE_NAME + " must contain a JSON object");
+            }
+            json = parsed.getAsJsonObject();
+        } catch (JsonParseException e) {
+            throw new IOException(FILE_NAME + " is not valid JSON: " + e.getMessage());
+        }
+        json.addProperty("maintenanceMode", enabled);
+        writeAtomically(file, GSON.toJson(json));
+        this.maintenanceMode = enabled;
     }
 
     public boolean hub() {
@@ -122,6 +146,10 @@ public final class Config {
         avatarStyle = clean(avatarStyle).toLowerCase(Locale.ROOT);
         if (avatarStyle.isEmpty()) {
             avatarStyle = AVATAR_3D;
+        }
+        maintenanceMessage = clean(maintenanceMessage);
+        if (maintenanceMessage.isEmpty()) {
+            maintenanceMessage = DEFAULT_MAINTENANCE_MESSAGE;
         }
         requiredRoleIds = cleanList(requiredRoleIds, false);
         deniedRoleIds = cleanList(deniedRoleIds, false);
