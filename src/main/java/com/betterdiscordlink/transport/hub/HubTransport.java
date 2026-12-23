@@ -41,7 +41,7 @@ import java.util.function.LongSupplier;
 public final class HubTransport implements Transport {
     static final String ENDPOINT_PATH = "/mc-link/ws";
     // Keep in sync with mod_version in gradle.properties.
-    static final String MOD_VERSION = "1.0.0";
+    static final String MOD_VERSION = "1.1.0";
     static final int CLOSE_NORMAL = 1000;
     static final int CLOSE_SUPERSEDED = 4001;
     static final int CLOSE_UNSUPPORTED_VERSION = 4002;
