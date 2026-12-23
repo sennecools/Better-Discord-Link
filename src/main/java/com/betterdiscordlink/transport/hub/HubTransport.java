@@ -47,7 +47,7 @@ public final class HubTransport implements Transport {
     static final int CLOSE_UNSUPPORTED_VERSION = 4002;
     static final Set<String> FORWARDED = Set.of(
             "welcome", "state.snapshot", "state.delta", "challenge.reserved", "chat.discord", "chat.edit",
-            "chat.reactions", "chat.remote", "server.command");
+            "chat.reactions", "chat.linked", "chat.remote", "server.command");
 
     private static final Logger LOG = LoggerFactory.getLogger("BetterDiscordLink/Hub");
     private static final int SEEN_IDS = 4096;

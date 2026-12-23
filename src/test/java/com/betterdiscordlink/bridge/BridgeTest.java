@@ -296,6 +296,7 @@ class BridgeTest {
         Bridge bridge = started(hubConfig());
         bridge.receive("chat.edit", new JsonObject());
         bridge.receive("chat.reactions", new JsonObject());
+        bridge.receive("chat.linked", new JsonObject());
         assertTrue(events.isEmpty());
         JsonObject welcome = welcome("atm10", 0);
         welcome.addProperty("globalChatEnabled", false);
@@ -304,7 +305,8 @@ class BridgeTest {
         bridge.receive("chat.discord", new JsonObject());
         bridge.receive("chat.edit", new JsonObject());
         bridge.receive("chat.reactions", new JsonObject());
-        assertEquals(List.of("chat.discord", "chat.edit", "chat.reactions"), events);
+        bridge.receive("chat.linked", new JsonObject());
+        assertEquals(List.of("chat.discord", "chat.edit", "chat.reactions", "chat.linked"), events);
     }
 
     @Test

@@ -310,7 +310,7 @@ class HubTransportTest {
     void forwardsAcksAndDeduplicatesChatUpdates() throws Exception {
         transport.start();
         FakeHub.Peer peer = welcomed("s1");
-        for (String type : List.of("chat.edit", "chat.reactions")) {
+        for (String type : List.of("chat.edit", "chat.reactions", "chat.linked")) {
             String id = "evt-" + type;
             peer.sendRaw(FakeHub.Peer.envelope(type, id, "s1", peer.nextSeq(), chat(type)).toString());
             peer.sendRaw(FakeHub.Peer.envelope(type, id, "s1", peer.nextSeq(), chat(type)).toString());

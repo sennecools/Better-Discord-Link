@@ -13,7 +13,9 @@ import com.google.gson.JsonObject;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executors;
@@ -26,7 +28,10 @@ import net.minecraft.commands.CommandSource;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.TickTask;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.util.thread.BlockableEventLoop;
+import net.minecraft.world.entity.player.ChatVisiblity;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -149,7 +154,16 @@ final class Session implements AutoCloseable {
         status(player);
     }
 
+    /** Relays a typed message; shown is the text that the players on this server get to see. */
+    void chat(ServerPlayer player, String text, String shown) {
+        chat(player, text, bridge.global(player.getUUID()), "chat", shown);
+    }
+
     boolean chat(ServerPlayer player, String text, boolean global, String kind) {
+        return chat(player, text, global, kind, text);
+    }
+
+    private boolean chat(ServerPlayer player, String text, boolean global, String kind, String shown) {
         boolean enabled = global && bridge.globalEnabled();
         if (!enabled) {
             return false;
@@ -161,7 +175,44 @@ final class Session implements AutoCloseable {
         if (player != null) {
             integrations.decorate(player, data);
         }
-        return bridge.send("chat.minecraft", data);
+        if (!bridge.send("chat.minecraft", data)) {
+            return false;
+        }
+        if (showsTypedText(kind, text, shown)) {
+            nameLocalChat(player, data);
+        }
+        return true;
+    }
+
+    // Any other line would leave its name for a later chat line with the same text, or give away what was typed.
+    static boolean showsTypedText(String kind, String text, String shown) {
+        return kind.equals("chat") && text.equals(shown);
+    }
+
+    // The same rule as vanilla, which also filters for everyone else when the sender has filtering enabled.
+    static boolean seesTypedText(ServerPlayer sender, ServerPlayer reader) {
+        return reader.getChatVisibility() == ChatVisiblity.FULL && !sender.shouldFilterMessageTo(reader);
+    }
+
+    private void nameLocalChat(ServerPlayer sender, JsonObject data) {
+        if (!server.isSameThread()) {
+            onServerThread(() -> nameLocalChat(sender, data));
+            return;
+        }
+        String localMessageId = ChatFormat.string(data, "localMessageId");
+        String senderName = ChatFormat.string(data, "name");
+        String text = ChatFormat.string(data, "text");
+        Set<UUID> readers = new HashSet<>();
+        forGlobalPlayers(player -> {
+            if (seesTypedText(sender, player)) {
+                readers.add(player.getUUID());
+            }
+        });
+        afterBroadcast(() -> forGlobalPlayers(player -> {
+            if (readers.contains(player.getUUID()) && seesTypedText(sender, player)) {
+                betterUi.sendLocalChat(player, localMessageId, senderName, text);
+            }
+        }));
     }
 
     static JsonObject chatPayload(ServerPlayer player, String text, boolean global, String kind) {
@@ -172,6 +223,7 @@ final class Session implements AutoCloseable {
             text = text.substring(0, text.offsetByCodePoints(0, 4096));
         }
         JsonObject data = new JsonObject();
+        data.addProperty("localMessageId", UUID.randomUUID().toString());
         data.addProperty("uuid", player == null ? "00000000-0000-0000-0000-000000000000" : player.getUUID().toString());
         data.addProperty("name", player == null ? "Server" : player.getScoreboardName());
         data.addProperty("displayName", player == null ? "Server" : player.getDisplayName().getString());
@@ -213,7 +265,29 @@ final class Session implements AutoCloseable {
     }
 
     private void onServerThread(Runnable task) {
-        server.execute(() -> {
+        server.execute(guarded(task));
+    }
+
+    private void afterBroadcast(Runnable task) {
+        afterBroadcast(server, server.getTickCount(), guarded(task));
+    }
+
+    // NeoForge fires its chat event before it queues the broadcast, so only a task queued by a queued task runs later.
+    static void afterBroadcast(BlockableEventLoop<TickTask> queue, int tick, Runnable task) {
+        enqueue(queue, tick, () -> enqueue(queue, tick, task));
+    }
+
+    // Unlike execute, this never runs the task immediately on the server thread.
+    private static void enqueue(BlockableEventLoop<TickTask> queue, int tick, Runnable task) {
+        //? if >=1.21.2 {
+        /*queue.schedule(new TickTask(tick, task));*/
+        //?} else {
+        queue.tell(new TickTask(tick, task));
+        //?}
+    }
+
+    private Runnable guarded(Runnable task) {
+        return () -> {
             if (!closed && server.isSameThread()) {
                 try {
                     task.run();
@@ -221,7 +295,7 @@ final class Session implements AutoCloseable {
                     LOGGER.error("Better Discord Link task failed", e);
                 }
             }
-        });
+        };
     }
 
     private void handle(String type, JsonObject data) {
@@ -253,6 +327,15 @@ final class Session implements AutoCloseable {
                 if (messageId != null && reactions != null) {
                     forGlobalPlayers(player ->
                             betterUi.sendReactions(player, messageId, reactions.emoji(), reactions.counts()));
+                }
+            }
+            case "chat.linked" -> {
+                String localMessageId = ChatFormat.string(data, "localMessageId");
+                String messageId = DiscordUpdates.messageId(data);
+                if (messageId != null) {
+                    // Waits as long as the line's name does, so a fast link cannot overtake it.
+                    afterBroadcast(() -> forGlobalPlayers(player ->
+                            betterUi.sendLink(player, localMessageId, messageId)));
                 }
             }
             case "chat.remote" -> {

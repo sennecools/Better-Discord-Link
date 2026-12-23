@@ -100,7 +100,7 @@ public final class EventRelay {
         //?}
     }
 
-    private static void guard(String what, Action action) {
+    public static void guard(String what, Action action) {
         try {
             action.run();
         } catch (Exception | LinkageError e) {
@@ -109,7 +109,7 @@ public final class EventRelay {
     }
 
     @FunctionalInterface
-    private interface Action {
+    public interface Action {
         void run() throws Exception;
     }
 }
