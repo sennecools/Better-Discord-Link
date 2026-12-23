@@ -48,6 +48,31 @@ class ChatFormatTest {
     }
 
     @Test
+    void avatarUrlIsATooltipOnTheSenderNameAndLeavesTheTextUnchanged() {
+        var avatar = "https://cdn.discordapp.com/avatars/80351110224678912/8342729096ea3675442027381ff50dfe.png?size=64";
+        var data = JsonParser.parseString("""
+                {"author":"SenNerd","roleColor":"#ff5555","text":"hi","replyToText":"quoted"}
+                """).getAsJsonObject();
+        var plain = ChatFormat.discord(data).getString();
+        data.addProperty("avatarUrl", avatar);
+        var line = ChatFormat.discord(data);
+        assertEquals(plain, line.getString());
+        assertEquals("SenNerd\n" + avatar, hoverOf(line, "SenNerd"));
+        assertNull(clickOf(line, "SenNerd"));
+        assertEquals(TextColor.fromRgb(0xff5555), colourOf(line, "SenNerd"));
+        assertNull(hoverOf(line, "[Discord] "));
+    }
+
+    @Test
+    void aMissingOrUnsafeAvatarUrlAddsNoTooltip() {
+        for (var field : new String[] {"", ",\"avatarUrl\":null", ",\"avatarUrl\":\"javascript:alert(1)\"", ",\"avatarUrl\":7"}) {
+            var line = ChatFormat.discord(JsonParser.parseString("{\"author\":\"Ally\",\"text\":\"hi\"" + field + "}").getAsJsonObject());
+            assertEquals("[Discord] Ally: hi", line.getString());
+            assertNull(hoverOf(line, "Ally"));
+        }
+    }
+
+    @Test
     void attachmentLinksAreClickableWithFilenameAndUrlTooltip() {
         var data = JsonParser.parseString("""
                 {"author":"Ally","text":"look","attachmentLinks":[{"name":"image.png","url":"https://cdn.example.com/a/image.png?x=1"}],"attachments":["ignored.png"]}

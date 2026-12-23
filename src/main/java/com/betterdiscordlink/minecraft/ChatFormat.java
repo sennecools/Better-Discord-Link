@@ -34,6 +34,11 @@ final class ChatFormat {
         String color = string(data, "roleColor");
         TextColor roleColor = color.isEmpty() ? null : TextColor.parseColor(color).result().orElse(null);
         name.withStyle(style -> roleColor == null ? style.withColor(ChatFormatting.WHITE) : style.withColor(roleColor));
+        // Better-UI reads the avatar for its chat head from this tooltip; a click event would render it as an inline image.
+        String avatar = safeUrl(string(data, "avatarUrl"));
+        if (avatar != null) {
+            name.withStyle(style -> hover(style, Component.literal(name.getString() + "\n" + avatar)));
+        }
         MutableComponent line = Component.empty();
         Component header = replyHeader(data);
         if (header != null) {
