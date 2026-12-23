@@ -15,6 +15,7 @@
     "rank": "Owner",
     "text": "Hello!",
     "global": true,
-    "kind": "chat"
+    "kind": "chat",
+    "localMessageId": "7d444840-9dc0-41d1-b245-5ffdce74fad2"
   }
 }

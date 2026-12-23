@@ -64,6 +64,12 @@ class ContractFixturesTest {
             entry("chat.discord", new Shape("chat.discord", true, Map.of("discordId", Kind.STRING, "author", Kind.STRING,
                     "roleName", Kind.STRING, "roleColor", Kind.STRING, "text", Kind.STRING,
                     "channelName", Kind.STRING, "attachments", Kind.ARRAY))),
+            entry("chat.edit", new Shape("chat.edit", true, Map.of("discordMessageId", Kind.STRING,
+                    "newContent", Kind.STRING))),
+            entry("chat.reactions", new Shape("chat.reactions", true, Map.of("discordMessageId", Kind.STRING,
+                    "reactions", Kind.ARRAY))),
+            entry("chat.linked", new Shape("chat.linked", true, Map.of("localMessageId", Kind.STRING,
+                    "discordMessageId", Kind.STRING))),
             entry("chat.remote", new Shape("chat.remote", true, Map.of("sourceServer", Kind.STRING,
                     "sourceLabel", Kind.STRING, "uuid", Kind.STRING, "name", Kind.STRING, "level", Kind.INTEGER,
                     "starIcon", Kind.STRING, "rank", Kind.STRING, "text", Kind.STRING))),
@@ -186,6 +192,16 @@ class ContractFixturesTest {
             assertTrue(matches(challenge.get("challengeId"), Kind.STRING));
             assertTrue(matches(challenge.get("expiresAt"), Kind.INTEGER));
         }
+    }
+
+    @Test
+    void chatLinkedPairsTheLocalMessageIdWithADiscordSnowflake() throws Exception {
+        String localMessageId = fixture("chat.minecraft").data().get("localMessageId").getAsString();
+        assertTrue(localMessageId.matches("[A-Za-z0-9_-]{1,64}"));
+        JsonObject linked = fixture("chat.linked").data();
+        assertEquals(Set.of("localMessageId", "discordMessageId"), linked.keySet());
+        assertEquals(localMessageId, linked.get("localMessageId").getAsString());
+        assertTrue(linked.get("discordMessageId").getAsString().matches("[0-9]{17,20}"));
     }
 
     private static boolean matches(JsonElement value, Kind kind) {

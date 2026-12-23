@@ -28,7 +28,15 @@ final class ChatFormat {
     private ChatFormat() {
     }
 
+    /** A rendered Discord message and the position of its text body among the line's siblings. */
+    record DiscordLine(Component line, int bodyIndex) {
+    }
+
     static Component discord(JsonObject data) {
+        return discordLine(data).line();
+    }
+
+    static DiscordLine discordLine(JsonObject data) {
         String author = clean(string(data, "author"), MAX_LABEL);
         MutableComponent name = Component.literal(author.isEmpty() ? "Discord" : author);
         String color = string(data, "roleColor");
@@ -45,10 +53,15 @@ final class ChatFormat {
             line.append(header).append(Component.literal("\n"));
         }
         line.append(Component.literal("[Discord] ").withStyle(ChatFormatting.BLUE)).append(name)
-                .append(Component.literal(": ").withStyle(ChatFormatting.GRAY))
-                .append(linkified(clean(string(data, "text"), MAX_TEXT)));
+                .append(Component.literal(": ").withStyle(ChatFormatting.GRAY));
+        int bodyIndex = line.getSiblings().size();
+        line.append(discordBody(string(data, "text")));
         appendAttachments(line, data);
-        return line;
+        return new DiscordLine(line, bodyIndex);
+    }
+
+    static Component discordBody(String text) {
+        return linkified(clean(text, MAX_TEXT));
     }
 
     private static void appendAttachments(MutableComponent line, JsonObject data) {
@@ -309,7 +322,7 @@ final class ChatFormat {
         return raw.charAt(at + 1) == '#' ? 8 : 2;
     }
 
-    private static Style code(String raw, int at, Style base, Style current) {
+    static Style code(String raw, int at, Style base, Style current) {
         char key = raw.charAt(at + 1);
         if (key == '#') {
             if (at + 8 > raw.length()) {

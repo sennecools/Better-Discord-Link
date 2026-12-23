@@ -46,8 +46,8 @@ public final class HubTransport implements Transport {
     static final int CLOSE_SUPERSEDED = 4001;
     static final int CLOSE_UNSUPPORTED_VERSION = 4002;
     static final Set<String> FORWARDED = Set.of(
-            "welcome", "state.snapshot", "state.delta", "challenge.reserved", "chat.discord", "chat.remote",
-            "server.command");
+            "welcome", "state.snapshot", "state.delta", "challenge.reserved", "chat.discord", "chat.edit",
+            "chat.reactions", "chat.linked", "chat.remote", "server.command");
 
     private static final Logger LOG = LoggerFactory.getLogger("BetterDiscordLink/Hub");
     private static final int SEEN_IDS = 4096;
@@ -482,6 +482,7 @@ public final class HubTransport implements Transport {
             data.addProperty("lastRevision", Math.max(0, bridge.revision()));
             JsonArray capabilities = new JsonArray();
             capabilities.add("chat");
+            capabilities.add("chat.updates");
             capabilities.add(WEBSITE_CAPABILITY);
             if (config.globalChat) {
                 capabilities.add("global_chat");

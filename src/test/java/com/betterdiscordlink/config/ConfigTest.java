@@ -33,6 +33,52 @@ class ConfigTest {
     }
 
     @Test
+    void olderConfigGetsTheDefaultMessages() throws IOException {
+        write("{\"mode\": \"disabled\"}");
+        Config config = Config.load(dir);
+        assertEquals(Config.DEFAULT_VERIFICATION_MESSAGE, config.verificationMessage);
+        assertTrue(config.joinLeaveMessages.enabled);
+        assertEquals("&a+ &f{player} &7joined", config.joinLeaveMessages.join);
+        assertEquals("&c- &f{player} &7left", config.joinLeaveMessages.leave);
+        assertEquals("{player} joined the server", config.joinLeaveMessages.discordJoin);
+        assertEquals("{player} left the server", config.joinLeaveMessages.discordLeave);
+    }
+
+    @Test
+    void customMessagesAreReadAndBlankOnesFallBack() throws IOException {
+        write("""
+                {"verificationMessage": "<#FF0000>Hi\\n{code}",
+                 "joinLeaveMessages": {"enabled": false, "join": "{player} is here", "leave": " ", "discordJoin": null}}
+                """);
+        Config config = Config.load(dir);
+        assertEquals("<#FF0000>Hi\n{code}", config.verificationMessage);
+        assertFalse(config.joinLeaveMessages.enabled);
+        assertEquals("{player} is here", config.joinLeaveMessages.join);
+        assertEquals(Config.JoinLeaveMessages.DEFAULT_LEAVE, config.joinLeaveMessages.leave);
+        assertEquals(Config.JoinLeaveMessages.DEFAULT_DISCORD_JOIN, config.joinLeaveMessages.discordJoin);
+    }
+
+    @Test
+    void unusableMessagesAreRejected() {
+        write("""
+                {"verificationMessage": "Join our Discord", "joinLeaveMessages": {"leave": "%s"}}
+                """.formatted("x".repeat(257)));
+        IOException error = assertThrows(IOException.class, () -> Config.load(dir));
+        assertTrue(error.getMessage().contains("verificationMessage must contain {code}"), error.getMessage());
+        assertTrue(error.getMessage().contains("joinLeaveMessages must be at most 256"), error.getMessage());
+    }
+
+    @Test
+    void labelPrefersTheDisplayName() {
+        Config config = new Config();
+        assertEquals("Server", config.label());
+        config.serverId = "atm10";
+        assertEquals("atm10", config.label());
+        config.displayName = "All the Mods 10";
+        assertEquals("All the Mods 10", config.label());
+    }
+
+    @Test
     void validHubConfigIsNormalized() throws IOException {
         write("""
                 {"mode": " HUB ", "hubUrl": "wss://hub.example/mc-link/ws", "hubToken": " tok ", "serverId": "atm10",

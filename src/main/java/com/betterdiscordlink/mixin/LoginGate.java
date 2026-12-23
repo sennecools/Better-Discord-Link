@@ -3,8 +3,11 @@ package com.betterdiscordlink.mixin;
 import com.betterdiscordlink.bridge.Bridge;
 import com.betterdiscordlink.core.AdmissionPolicy;
 import com.betterdiscordlink.minecraft.RuntimeBridge;
+import com.betterdiscordlink.minecraft.StyledText;
 import java.time.Duration;
+import java.util.Map;
 import java.util.UUID;
+import java.util.stream.Collectors;
 import net.minecraft.network.chat.Component;
 
 public final class LoginGate {
@@ -28,7 +31,7 @@ public final class LoginGate {
         // Vanilla logs this component, so it must never carry the challenge code.
         Component shown = Component.literal(decision.reason());
         if (decision.code() != null) {
-            DENIALS.put(shown, Component.literal(privateText(decision.reason(), decision.code(), bridge.invite())));
+            DENIALS.put(shown, verification(bridge.config().verificationMessage, decision.code(), bridge.invite()));
         }
         return shown;
     }
@@ -37,15 +40,12 @@ public final class LoginGate {
         return DENIALS.take(reason);
     }
 
-    static String privateText(String reason, String code, String invite) {
-        StringBuilder text = new StringBuilder(reason)
-                .append("\n\nYour verification code: ").append(code)
-                .append("\nRun /verify ").append(code).append(" in our Discord server");
-        if (invite != null && !invite.isBlank()) {
-            text.append(":\n").append(invite.strip());
-        } else {
-            text.append('.');
-        }
-        return text.toString();
+    /** Without an invite, lines that only exist to show it are left out. */
+    static Component verification(String template, String code, String invite) {
+        String link = invite == null ? "" : invite.strip().replaceFirst("^https?://", "");
+        String shown = !link.isEmpty() ? template : template.lines()
+                .filter(line -> !line.contains("{invite}") || line.contains("{code}"))
+                .collect(Collectors.joining("\n"));
+        return StyledText.render(shown, Map.of("code", Component.literal(code), "invite", Component.literal(link)));
     }
 }

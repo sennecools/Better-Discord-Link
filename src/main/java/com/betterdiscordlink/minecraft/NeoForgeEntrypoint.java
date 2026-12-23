@@ -45,7 +45,7 @@ public final class NeoForgeEntrypoint {
         });
         // LOWEST ignoring cancelled events: only observe chat and deaths that really happen, never modify them
         bus.addListener(EventPriority.LOWEST, false, ServerChatEvent.class,
-                event -> EventRelay.chat(event.getPlayer(), event.getRawText()));
+                event -> EventRelay.guard("chat", () -> chat(event)));
         bus.addListener(EventPriority.LOWEST, false, LivingDeathEvent.class, event -> {
             if (event.getEntity() instanceof ServerPlayer player) {
                 EventRelay.death(player, event.getSource());
@@ -56,6 +56,13 @@ public final class NeoForgeEntrypoint {
                 EventRelay.advancement(player, event.getAdvancement());
             }
         });
+    }
+
+    private static void chat(ServerChatEvent event) {
+        Session session = RuntimeBridge.session();
+        if (session != null) {
+            session.chat(event.getPlayer(), event.getRawText(), event.getMessage().getString());
+        }
     }
 }
 //?}

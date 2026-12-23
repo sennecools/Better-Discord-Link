@@ -52,16 +52,25 @@ class DiscordTextTest {
 
     @Test
     void eventsFormatWithEscapedNames() {
-        assertEquals("📥 **\\_Steve\\_** joined the game", DiscordText.event(event("join", "_Steve_", null)));
-        assertEquals("💀 Steve fell", DiscordText.event(event("death", "Steve", "Steve fell")));
-        assertEquals("🔴 Server stopped", DiscordText.event(event("stopped", null, null)));
+        assertEquals("📥 **\\_Steve\\_** joined the game", DiscordText.event(event("join", "_Steve_", null), false));
+        assertEquals("💀 Steve fell", DiscordText.event(event("death", "Steve", "Steve fell"), false));
+        assertEquals("🔴 Server stopped", DiscordText.event(event("stopped", null, null), false));
         JsonObject advancement = event("advancement", "Steve", null);
         advancement.addProperty("advancementTitle", "Diamonds!");
         advancement.addProperty("advancementDesc", "Acquire diamonds");
-        assertEquals("🏆 **Steve** has made the advancement **Diamonds!**\n-# Acquire diamonds", DiscordText.event(advancement));
+        assertEquals("🏆 **Steve** has made the advancement **Diamonds!**\n-# Acquire diamonds", DiscordText.event(advancement, false));
         assertEquals("🛠 Maintenance mode enabled: Back soon",
-                DiscordText.event(event("maintenance", null, "Maintenance mode enabled: Back soon")));
-        assertNull(DiscordText.event(event("unknown", "Steve", null)));
+                DiscordText.event(event("maintenance", null, "Maintenance mode enabled: Back soon"), false));
+        assertNull(DiscordText.event(event("unknown", "Steve", null), false));
+    }
+
+    @Test
+    void customJoinAndLeaveTextReplacesTheBuiltInLine() {
+        JsonObject join = event("join", "_Steve_", "[VIP] _Steve_ joined Survival");
+        assertEquals("📥 [VIP] _Steve_ joined Survival".replace("_", "\\_").replace("[", "\\[").replace("]", "\\]"), DiscordText.event(join, true));
+        assertEquals("📥 **\\_Steve\\_** joined the game", DiscordText.event(join, false));
+        assertEquals("📤 Steve went home", DiscordText.event(event("leave", "Steve", "Steve went home"), true));
+        assertEquals("📤 **Steve** left the game", DiscordText.event(event("leave", "Steve", "Steve went home"), false));
     }
 
     private static JsonObject event(String kind, String name, String text) {

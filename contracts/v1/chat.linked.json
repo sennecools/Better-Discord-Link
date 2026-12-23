@@ -1,0 +1,13 @@
+{
+  "v": 1,
+  "type": "chat.linked",
+  "id": "0000001c-0000-4000-8000-000000000028",
+  "origin": "hub",
+  "session": "2b7e1516-28ae-4d2a-a6f7-15880928aa01",
+  "seq": 16,
+  "ts": 1797330000150,
+  "data": {
+    "localMessageId": "7d444840-9dc0-41d1-b245-5ffdce74fad2",
+    "discordMessageId": "1345678901234567890"
+  }
+}

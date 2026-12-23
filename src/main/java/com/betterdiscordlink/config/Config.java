@@ -23,6 +23,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.regex.Pattern;
+import java.util.stream.Stream;
 
 public final class Config {
     public static final String FILE_NAME = "config.json";
@@ -33,7 +34,17 @@ public final class Config {
     public static final String AVATAR_2D = "2d";
     public static final List<String> DEFAULT_REMOTE_PREFIXES = List.of("list", "tps", "say", "whitelist", "kick", "bdl");
     public static final String DEFAULT_MAINTENANCE_MESSAGE = "Server is currently in maintenance mode. Please check Discord for updates!";
+    public static final String DEFAULT_VERIFICATION_MESSAGE = """
+            &6&lThis server is whitelisted!
 
+            &f1. Join our Discord
+            &b&n{invite}
+
+            &f2. Run this command on Discord
+            &a&l/verify {code}""";
+
+    private static final int MAX_VERIFICATION_MESSAGE = 1024;
+    private static final int MAX_JOIN_LEAVE_MESSAGE = 256;
     private static final Set<String> MODES = Set.of(MODE_DISABLED, MODE_HUB, MODE_DISCORD);
     private static final Pattern SNOWFLAKE = Pattern.compile("\\d{17,20}");
     private static final Pattern SERVER_ID = Pattern.compile("[A-Za-z0-9_-]{1,64}");
@@ -54,6 +65,8 @@ public final class Config {
     public String webhookUrl = "";
     public String consoleChannelId = "";
     public boolean verificationRequired = true;
+    public String verificationMessage = DEFAULT_VERIFICATION_MESSAGE;
+    public JoinLeaveMessages joinLeaveMessages = new JoinLeaveMessages();
     public boolean globalChat = true;
     public boolean console = false;
     public Map<String, List<String>> roleMappings = new LinkedHashMap<>();
@@ -67,6 +80,26 @@ public final class Config {
     public volatile boolean maintenanceMode = false;
     public String maintenanceMessage = DEFAULT_MAINTENANCE_MESSAGE;
     public boolean allowOpsDuringMaintenance = true;
+
+    public static final class JoinLeaveMessages {
+        public static final String DEFAULT_JOIN = "&a+ &f{player} &7joined";
+        public static final String DEFAULT_LEAVE = "&c- &f{player} &7left";
+        public static final String DEFAULT_DISCORD_JOIN = "{player} joined the server";
+        public static final String DEFAULT_DISCORD_LEAVE = "{player} left the server";
+
+        public boolean enabled = true;
+        public String join = DEFAULT_JOIN;
+        public String leave = DEFAULT_LEAVE;
+        public String discordJoin = DEFAULT_DISCORD_JOIN;
+        public String discordLeave = DEFAULT_DISCORD_LEAVE;
+
+        private void normalize() {
+            join = cleanOr(join, DEFAULT_JOIN);
+            leave = cleanOr(leave, DEFAULT_LEAVE);
+            discordJoin = cleanOr(discordJoin, DEFAULT_DISCORD_JOIN);
+            discordLeave = cleanOr(discordLeave, DEFAULT_DISCORD_LEAVE);
+        }
+    }
 
     public static final class RemoteCommands {
         public boolean enabled = false;
@@ -115,6 +148,11 @@ public final class Config {
         this.maintenanceMode = enabled;
     }
 
+    /** The name players see for this server. */
+    public String label() {
+        return cleanOr(displayName, cleanOr(serverId, "Server"));
+    }
+
     public boolean hub() {
         return MODE_HUB.equals(mode);
     }
@@ -147,10 +185,12 @@ public final class Config {
         if (avatarStyle.isEmpty()) {
             avatarStyle = AVATAR_3D;
         }
-        maintenanceMessage = clean(maintenanceMessage);
-        if (maintenanceMessage.isEmpty()) {
-            maintenanceMessage = DEFAULT_MAINTENANCE_MESSAGE;
+        maintenanceMessage = cleanOr(maintenanceMessage, DEFAULT_MAINTENANCE_MESSAGE);
+        verificationMessage = cleanOr(verificationMessage, DEFAULT_VERIFICATION_MESSAGE);
+        if (joinLeaveMessages == null) {
+            joinLeaveMessages = new JoinLeaveMessages();
         }
+        joinLeaveMessages.normalize();
         requiredRoleIds = cleanList(requiredRoleIds, false);
         deniedRoleIds = cleanList(deniedRoleIds, false);
         hiddenPlayers = cleanList(hiddenPlayers, true);
@@ -192,6 +232,16 @@ public final class Config {
         }
         if (!discordInvite.isEmpty() && !isUrl(discordInvite, Set.of("https"))) {
             problems.add("discordInvite must be an https URL");
+        }
+        if (!verificationMessage.contains("{code}")) {
+            problems.add("verificationMessage must contain {code}");
+        }
+        if (verificationMessage.length() > MAX_VERIFICATION_MESSAGE) {
+            problems.add("verificationMessage must be at most " + MAX_VERIFICATION_MESSAGE + " characters");
+        }
+        if (Stream.of(joinLeaveMessages.join, joinLeaveMessages.leave, joinLeaveMessages.discordJoin,
+                joinLeaveMessages.discordLeave).anyMatch(message -> message.length() > MAX_JOIN_LEAVE_MESSAGE)) {
+            problems.add("joinLeaveMessages must be at most " + MAX_JOIN_LEAVE_MESSAGE + " characters each");
         }
         if (hub()) {
             if (!isUrl(hubUrl, Set.of("ws", "wss"))) {
@@ -287,6 +337,11 @@ public final class Config {
 
     private static String clean(String value) {
         return value == null ? "" : value.trim();
+    }
+
+    private static String cleanOr(String value, String fallback) {
+        String cleaned = clean(value);
+        return cleaned.isEmpty() ? fallback : cleaned;
     }
 
     private static void writeAtomically(Path file, String content) throws IOException {
