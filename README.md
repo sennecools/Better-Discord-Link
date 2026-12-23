@@ -94,34 +94,83 @@ default, so the short examples below are complete files. Discord IDs are 17 to 2
 
 The Minecraft server connects out to the hub, so you do not need to open a port on the Minecraft server. The hub does
 have to be reachable from it. Use `wss://` whenever the connection crosses the internet, because plain `ws://` sends the
-token unencrypted. Only use `ws://` inside a private network or VPN.
+token unencrypted. Only use `ws://` on the same machine or inside a private network or VPN.
 
 The hub holds the bot token and decides which Discord server and channels are used, so `botToken`, `guildId`, `channelId`
 and the other `discord` keys stay empty in this mode. A hub must speak wire protocol version 1.
 
 #### Connecting to Clanker
 
-Clanker is a Discord bot with a built-in hub. You need access to its `config.json` and environment file.
+Clanker is a Discord bot with a built-in hub. These steps connect your first Minecraft server to a Clanker you host
+yourself with its example Compose file. Clanker calls that first server `survival`. Run the commands in Clanker's folder,
+the one that contains `docker-compose.example.yml`.
 
-1. **Pick an ID**, for example `survival`. Clanker only accepts lowercase letters, digits and `-`. The ID must already be
-   the `key` of a server under `servers_info.servers` in Clanker's `config.json`.
-2. **Create a secret** of at least 32 characters, for example with `openssl rand -hex 32`. Make a new one for every server.
-3. **Add the server to Clanker.** In `config.json`, add the ID under `mc_link.servers` with a `displayName`, and set a
-   chat channel: `chatChannelId` for that server or `mc_link.sharedChatChannelId` for all of them. In the environment
-   file, set `ENABLE_MC_LINK=true`, `MC_LINK_HMAC_KEY` (a separate `openssl rand -hex 32` value) and `MC_LINK_TOKENS`.
-   That last one maps each ID to its secret, on one line:
+1. **Prepare Clanker.** Follow its own setup guide until your `.env` and `config.json` are filled in. Keep `survival` as
+   the server ID in `config.json`.
+2. **Create the secrets and start Clanker.**
 
-   ```json
-   {"survival": "secret-for-survival", "creative": "secret-for-creative"}
+   ```sh
+   ./setup-env.py
+   docker compose -f docker-compose.example.yml up -d
    ```
 
-4. **Recreate the Clanker container** so it reads the new settings.
-5. **Fill in this mod's config.** `serverId` is the ID, `hubToken` is that ID's secret from `MC_LINK_TOKENS`, and `hubUrl`
-   is Clanker's address, such as `ws://<clanker-address>:8787/mc-link/ws` on a private network, or its `wss://` address
-   when it sits behind a reverse proxy with TLS.
-6. **Run `/bdl reload`**, then `/bdl status`. The server log shows `Connected to hub as survival`.
+   The script adds the secrets that are still blank in `.env`, including one for `survival`, and keeps the ones you
+   already have. The first start builds Clanker, so it can take a while.
+3. **Show the secret for `survival`.** You need it in the next step. Treat it like a password.
 
-Keep `MC_LINK_HMAC_KEY` with your backups. Clanker cannot read its stored links without it.
+   ```sh
+   ./setup-env.py --show-hub-token
+   ```
+
+4. **Fill in this mod's config.** On the Minecraft server, open `config/betterdiscordlink/config.json`, set these four keys
+   and leave the rest as it is:
+
+   ```json
+   {
+     "mode": "hub",
+     "serverId": "survival",
+     "hubUrl": "ws://127.0.0.1:8788/mc-link/ws",
+     "hubToken": "paste-the-secret-from-step-3"
+   }
+   ```
+
+   `mode` turns on hub mode, `serverId` is the name Clanker knows this server by, and `hubToken` is the secret from step 3.
+   `hubUrl` depends on where the Minecraft server runs:
+
+   | Minecraft runs | `hubUrl` |
+   |---|---|
+   | On the same machine as Clanker, not in a container | `ws://127.0.0.1:8788/mc-link/ws` |
+   | On another machine, or in a container | `wss://bot.example.com/mc-link/ws`, with your own domain |
+
+   Clanker's port 8788 is only open to the machine it runs on. The `wss://` address therefore needs an HTTPS reverse proxy
+   on that machine that supports WebSockets and forwards `/mc-link/ws` to `127.0.0.1:8788`.
+5. **Apply it.** Run `/bdl reload` or restart the Minecraft server. The server log shows `Connected to hub as survival`,
+   and `/bdl status` says `Connected: yes`.
+
+Back up Clanker's `.env` and keep it private. Without the same `MC_LINK_HMAC_KEY`, Clanker cannot read its stored links.
+
+#### Adding more servers to Clanker
+
+The script only creates a secret for `survival`. For every extra server, make one yourself:
+
+1. **Pick an ID**, for example `creative`. Clanker only accepts lowercase letters, digits and `-`.
+2. **Add the ID to Clanker's `config.json`**, as the `key` of a new entry in `servers_info.servers` and as a new entry in
+   `mc_link.servers`. Copy the `survival` entries and change the values.
+3. **Create a secret** with `openssl rand -hex 32`. Use a different one for every server.
+4. **Add it to `MC_LINK_TOKENS`** in Clanker's `.env`. Keep the existing `survival` secret and keep everything on one line:
+
+   ```sh
+   MC_LINK_TOKENS={"survival":"keep-the-existing-secret","creative":"paste-the-new-secret"}
+   ```
+
+5. **Recreate Clanker** so it reads the changes. A plain `docker compose restart` does not load a changed `.env`.
+
+   ```sh
+   docker compose -f docker-compose.example.yml up -d --force-recreate runtime
+   ```
+
+6. **Fill in the mod's config on the new server** as in step 4 above, with `creative` as `serverId` and the new secret as
+   `hubToken`. Then run `/bdl reload` there.
 
 ### Discord mode
 
@@ -321,7 +370,7 @@ Run `/bdl status` first, then look in `logs/latest.log`.
 | What you see | What to do |
 |---|---|
 | `could not load config.json` | The JSON is broken or a value is not allowed. The log leaves out the details so that it never contains a secret. Check the file with a JSON validator, then compare each value with [Configuration](#configuration). |
-| `Hub rejected the configured hubToken` | `hubToken` is not a secret the hub knows. Copy it again and check that the hub was restarted after you added it. |
+| `Hub rejected the configured hubToken` | `hubToken` is not a secret the hub knows. Copy it again and check that the hub was restarted after you added it. Clanker has to be [recreated](#adding-more-servers-to-clanker), a restart is not enough. |
 | `Hub reported error BAD_ORIGIN` or `Hub token belongs to server …` | `serverId` does not match the ID that belongs to this token in the hub. |
 | `Cannot reach hub` | Check the address and port in `hubUrl`, the firewall, and that the hub is running. |
 | `Hub handshake failed (HTTP 404)` | `hubUrl` points to something else, or the hub's Minecraft link is off. |
