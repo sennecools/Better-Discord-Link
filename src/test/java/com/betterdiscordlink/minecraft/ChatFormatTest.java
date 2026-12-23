@@ -192,6 +192,23 @@ class ChatFormatTest {
     }
 
     @Test
+    void discordLineLocatesTheBodyBetweenPrefixAndAttachments() {
+        for (var reply : new String[] {"", ",\"replyToAuthor\":\"Bob\",\"replyToText\":\"quoted\""}) {
+            for (var text : new String[] {"see https://example.com/a now", ""}) {
+                var data = JsonParser.parseString("{\"author\":\"Ally\",\"text\":\"" + text + "\",\"attachments\":[\"a.png\",\"b.png\"]"
+                        + reply + "}").getAsJsonObject();
+                var discord = ChatFormat.discordLine(data);
+                var siblings = discord.line().getSiblings();
+                assertEquals(text, siblings.get(discord.bodyIndex()).getString());
+                assertEquals(": ", siblings.get(discord.bodyIndex() - 1).getString());
+                assertEquals(" [a.png]", siblings.get(discord.bodyIndex() + 1).getString());
+                assertEquals(discord.bodyIndex() + 3, siblings.size());
+                assertEquals(ChatFormat.discord(data), discord.line());
+            }
+        }
+    }
+
+    @Test
     void formatsRemoteMessageWithDecorations() {
         var data = JsonParser.parseString("""
                 {"sourceServer":"atm10","sourceLabel":"ATM10","name":"senne1009","level":100,"starIcon":"★","rank":"Owner","text":"Hello!"}

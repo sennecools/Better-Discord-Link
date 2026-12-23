@@ -21,6 +21,7 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Consumer;
 import net.minecraft.commands.CommandSource;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.network.chat.Component;
@@ -39,6 +40,7 @@ final class Session implements AutoCloseable {
     private final Integrations integrations;
     private final ConsoleRelay console;
     private final VanishAdapter vanish;
+    private final BetterUiChat betterUi = BetterUiChat.load();
     private ScheduledExecutorService scheduler;
     private volatile boolean closed;
 
@@ -229,26 +231,46 @@ final class Session implements AutoCloseable {
                     return;
                 }
                 WebsiteChat.publishDiscord(data, bridge.config().serverId);
-                Component line = ChatFormat.discord(data);
-                for (ServerPlayer player : server.getPlayerList().getPlayers()) {
-                    if (bridge.global(player.getUUID())) {
-                        player.sendSystemMessage(line);
+                String messageId = DiscordUpdates.messageId(data);
+                var chat = ChatFormat.discordLine(data);
+                forGlobalPlayers(player -> {
+                    if (!betterUi.sendChat(player, messageId, chat.line(), chat.bodyIndex())) {
+                        player.sendSystemMessage(chat.line());
                     }
+                });
+                server.sendSystemMessage(chat.line());
+            }
+            case "chat.edit" -> {
+                String messageId = DiscordUpdates.messageId(data);
+                Component content = DiscordUpdates.edit(data);
+                if (messageId != null && content != null) {
+                    forGlobalPlayers(player -> betterUi.sendEdit(player, messageId, content));
                 }
-                server.sendSystemMessage(line);
+            }
+            case "chat.reactions" -> {
+                String messageId = DiscordUpdates.messageId(data);
+                DiscordUpdates.Reactions reactions = DiscordUpdates.reactions(data);
+                if (messageId != null && reactions != null) {
+                    forGlobalPlayers(player ->
+                            betterUi.sendReactions(player, messageId, reactions.emoji(), reactions.counts()));
+                }
             }
             case "chat.remote" -> {
                 Component line = ChatFormat.remote(data);
-                for (ServerPlayer player : server.getPlayerList().getPlayers()) {
-                    if (bridge.global(player.getUUID())) {
-                        player.sendSystemMessage(line);
-                    }
-                }
+                forGlobalPlayers(player -> player.sendSystemMessage(line));
                 server.sendSystemMessage(line);
             }
             case "identity.changed" -> integrations.reconcile();
             case "server.command" -> remoteCommand(data);
             default -> LOGGER.debug("Ignoring inbound Better Discord Link message {}", type);
+        }
+    }
+
+    private void forGlobalPlayers(Consumer<ServerPlayer> action) {
+        for (ServerPlayer player : server.getPlayerList().getPlayers()) {
+            if (bridge.global(player.getUUID())) {
+                action.accept(player);
+            }
         }
     }
 

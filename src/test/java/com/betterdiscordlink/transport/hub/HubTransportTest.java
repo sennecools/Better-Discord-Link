@@ -307,6 +307,27 @@ class HubTransportTest {
     }
 
     @Test
+    void forwardsAcksAndDeduplicatesChatUpdates() throws Exception {
+        transport.start();
+        FakeHub.Peer peer = welcomed("s1");
+        for (String type : List.of("chat.edit", "chat.reactions")) {
+            String id = "evt-" + type;
+            peer.sendRaw(FakeHub.Peer.envelope(type, id, "s1", peer.nextSeq(), chat(type)).toString());
+            peer.sendRaw(FakeHub.Peer.envelope(type, id, "s1", peer.nextSeq(), chat(type)).toString());
+
+            Received received = host.next();
+            assertEquals(type, received.type());
+            assertEquals(chat(type), received.data());
+            for (int i = 0; i < 2; i++) {
+                JsonObject ack = peer.next("ack").getAsJsonObject("data");
+                assertEquals(id, ack.get("refId").getAsString());
+                assertTrue(ack.get("ok").getAsBoolean());
+            }
+            assertNull(host.poll(200));
+        }
+    }
+
+    @Test
     void forwardsServerCommandWithItsEnvelopeIdAndSendsResult() throws Exception {
         transport.start();
         FakeHub.Peer peer = welcomed("s1");
@@ -623,7 +644,8 @@ class HubTransportTest {
             assertEquals(0, data.get("lastRevision").getAsLong());
             Set<String> capabilities = new TreeSet<>();
             data.getAsJsonArray("capabilities").forEach(e -> capabilities.add(e.getAsString()));
-            assertEquals(Set.of("chat", "global_chat", "verify", "console", "events", "website_chat"), capabilities);
+            assertEquals(Set.of("chat", "chat.updates", "global_chat", "verify", "console", "events", "website_chat"),
+                    capabilities);
         } finally {
             bridge.close();
         }

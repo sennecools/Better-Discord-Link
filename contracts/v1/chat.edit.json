@@ -1,0 +1,13 @@
+{
+  "v": 1,
+  "type": "chat.edit",
+  "id": "0000001a-0000-4000-8000-000000000026",
+  "origin": "hub",
+  "session": "2b7e1516-28ae-4d2a-a6f7-15880928aa01",
+  "seq": 14,
+  "ts": 1797330000148,
+  "data": {
+    "discordMessageId": "1345678901234567890",
+    "newContent": "Welcome to ATM10! 🎉 <:creeper:1234567890123456789>"
+  }
+}

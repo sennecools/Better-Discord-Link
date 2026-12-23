@@ -292,6 +292,22 @@ class BridgeTest {
     }
 
     @Test
+    void chatUpdatesAreForwardedLikeDiscordChatOnlyInsideAnAcceptedSession() throws IOException {
+        Bridge bridge = started(hubConfig());
+        bridge.receive("chat.edit", new JsonObject());
+        bridge.receive("chat.reactions", new JsonObject());
+        assertTrue(events.isEmpty());
+        JsonObject welcome = welcome("atm10", 0);
+        welcome.addProperty("globalChatEnabled", false);
+        bridge.receive("welcome", welcome);
+        events.clear();
+        bridge.receive("chat.discord", new JsonObject());
+        bridge.receive("chat.edit", new JsonObject());
+        bridge.receive("chat.reactions", new JsonObject());
+        assertEquals(List.of("chat.discord", "chat.edit", "chat.reactions"), events);
+    }
+
+    @Test
     void serverCommandIsForwardedOnlyInsideAnAcceptedSession() throws IOException {
         Bridge bridge = started(hubConfig());
         bridge.receive("server.command", new JsonObject());

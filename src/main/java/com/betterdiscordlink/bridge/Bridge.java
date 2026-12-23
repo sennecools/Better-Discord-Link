@@ -397,7 +397,8 @@ public final class Bridge implements AutoCloseable {
                 }
             }
             case "challenge.reserved" -> deferred.add(() -> pool.accept(data));
-            case "chat.discord", "server.command" -> deferred.add(() -> inbound.accept(type, data));
+            case "chat.discord", "chat.edit", "chat.reactions", "server.command" ->
+                    deferred.add(() -> inbound.accept(type, data));
             case "chat.remote" -> {
                 if (globalEnabled()) {
                     deferred.add(() -> inbound.accept(type, data));
