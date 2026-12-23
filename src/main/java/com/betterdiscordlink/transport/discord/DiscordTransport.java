@@ -1018,11 +1018,11 @@ public final class DiscordTransport implements Transport {
     }
 
     private void relayEvent(JsonObject d) {
-        String content = DiscordText.event(d);
+        Config config = host.config();
+        String content = DiscordText.event(d, config.joinLeaveMessages.enabled);
         if (content == null || content.isBlank()) {
             return;
         }
-        Config config = host.config();
         content = DiscordText.clip(content, DiscordText.LIMIT);
         if (!blank(config.channelId)) {
             postMessage(config.channelId, content);

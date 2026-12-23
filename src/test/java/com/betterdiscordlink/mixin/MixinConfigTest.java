@@ -42,12 +42,12 @@ class MixinConfigTest {
         for (JsonElement element : config.getAsJsonArray("server")) {
             names.add(element.getAsString());
         }
-        assertEquals(List.of("LoginDisconnectMixin", "PlayerListMixin", "TellRawCommandMixin"), names);
+        assertEquals(List.of("LoginDisconnectMixin", "PlayerDisconnectMixin", "PlayerListMixin", "TellRawCommandMixin"), names);
         for (String name : names) {
             String resource = (mixinPackage + "." + name).replace('.', '/') + ".class";
             assertNotNull(getClass().getClassLoader().getResource(resource), resource);
         }
-        for (Class<?> helper : List.of(LoginGate.class, PrivateDenials.class, TellrawRelay.class)) {
+        for (Class<?> helper : List.of(JoinLeaveBroadcast.class, LoginGate.class, PrivateDenials.class, TellrawRelay.class)) {
             assertFalse(helper.getName().startsWith(mixinPackage + "."), helper.getName());
         }
     }

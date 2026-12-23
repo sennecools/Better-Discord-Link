@@ -15,6 +15,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ExecutionException;
@@ -39,6 +40,7 @@ final class Session implements AutoCloseable {
     private static final Logger LOGGER = LoggerFactory.getLogger("betterdiscordlink");
     private static final long STATUS_PERIOD_SECONDS = 60;
     private static final int WEBSITE_SEND_TIMEOUT_SECONDS = 5;
+    private static final int MAX_EVENT_TEXT = 256;
 
     private final MinecraftServer server;
     private final Bridge bridge;
@@ -145,13 +147,44 @@ final class Session implements AutoCloseable {
 
     void join(ServerPlayer player) {
         integrations.reconcile();
-        event("join", player, player.getScoreboardName() + " joined the server", null, null);
+        event("join", player, discordLine(player, bridge.config().joinLeaveMessages.discordJoin, "joined"), null, null);
         status(null);
     }
 
     void leave(ServerPlayer player) {
-        event("leave", player, player.getScoreboardName() + " left the server", null, null);
+        event("leave", player, discordLine(player, bridge.config().joinLeaveMessages.discordLeave, "left"), null, null);
         status(player);
+    }
+
+    Component joinMessage(ServerPlayer player) {
+        return gameLine(player, bridge.config().joinLeaveMessages.join);
+    }
+
+    Component leaveMessage(ServerPlayer player) {
+        return gameLine(player, bridge.config().joinLeaveMessages.leave);
+    }
+
+    // Vanish mods recognise the vanilla line, so a hidden player keeps it.
+    private Component gameLine(ServerPlayer player, String format) {
+        return bridge.config().joinLeaveMessages.enabled && !hidden(player) ? joinLeaveLine(player, format) : null;
+    }
+
+    private String discordLine(ServerPlayer player, String format, String verb) {
+        return bridge.config().joinLeaveMessages.enabled
+                ? ChatFormat.clean(joinLeaveLine(player, format).getString(), MAX_EVENT_TEXT)
+                : player.getScoreboardName() + " " + verb + " the server";
+    }
+
+    private Component joinLeaveLine(ServerPlayer player, String format) {
+        JsonObject data = new JsonObject();
+        integrations.decorate(player, data);
+        return joinLeaveLine(format, player.getScoreboardName(), bridge.config().label(), ChatFormat.string(data, "rank"));
+    }
+
+    static Component joinLeaveLine(String format, String name, String serverLabel, String rank) {
+        Component label = ChatFormat.rank(rank);
+        return StyledText.render(format, Map.of("player", Component.literal(name), "server", Component.literal(serverLabel),
+                "rank", label == null ? Component.empty() : label));
     }
 
     /** Relays a typed message; shown is the text that the players on this server get to see. */

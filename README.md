@@ -23,6 +23,7 @@ to their Discord account before they can join, and Discord roles can grant ranks
 
 - **Two-way chat** between Minecraft and a Discord channel.
 - **Account verification:** unlinked players get a short code when they try to join and finish linking on Discord.
+- **Your own messages:** style the verification screen and the join and leave messages with colours and gradients.
 - **Role sync:** map Discord roles to FTB Ranks ranks or LuckPerms groups.
 - **Discord bans** keep a player out of the server.
 - **Role gates:** require a Discord role to join, or keep players with certain roles out.
@@ -94,6 +95,8 @@ Better Discord Link is for dedicated servers. It does nothing in singleplayer or
 | `displayName` | empty | both | Name for this server, up to 64 characters |
 | `discordInvite` | empty | both | `https` invite link shown to players who need to verify |
 | `verificationRequired` | `true` | both | Only linked players may join |
+| `verificationMessage` | styled text | both | Screen an unlinked player sees, see [Messages](#messages) |
+| `joinLeaveMessages` | on | both | Join and leave messages, see [Messages](#messages) |
 | `globalChat` | `true` | both | Allow global chat |
 | `console` | `false` | both | Relay the server console |
 | `roleMappings` | empty | both | Discord role ID to a list of ranks or groups |
@@ -153,12 +156,52 @@ With `verificationRequired` on, a player must be linked to a Discord account to 
 the hub can require verification. The server remembers the hub's last setting across restarts and requires verification
 until it learns that setting.
 
-1. An unlinked player tries to join and is turned away with a short code.
+1. An unlinked player tries to join and is turned away with a short code, on a screen you can [style yourself](#messages).
 2. They run `/verify <code>` in Discord.
 3. They join again and are let in.
 
 Codes are prepared ahead of time, so a join never waits on Discord. If no code is available right now, the player is
 told verification is temporarily unavailable and can try again shortly. In game, `/verify` shows the invite link.
+
+## Messages
+
+The verification screen and the join and leave messages can be changed in the config. These are the defaults, and a config
+that does not have these fields yet uses them too:
+
+```json
+{
+  "verificationMessage": "&6&lThis server is whitelisted!\n\n&f1. Join our Discord\n&b&n{invite}\n\n&f2. Run this command on Discord\n&a&l/verify {code}",
+  "joinLeaveMessages": {
+    "enabled": true,
+    "join": "&a+ &f{player} &7joined",
+    "leave": "&c- &f{player} &7left",
+    "discordJoin": "{player} joined the server",
+    "discordLeave": "{player} left the server"
+  }
+}
+```
+
+| Write | To get |
+|---|---|
+| `&0` to `&9`, `&a` to `&f` | A Minecraft colour. This also ends bold, underline and other formats |
+| `&l` `&n` `&o` `&m` `&k` `&r` | Bold, underline, italic, strikethrough, obfuscated, reset |
+| `<#FF8800>` or `&#FF8800` | Any colour. Formats stay on |
+| `<gradient:#FF0000:#FFAA00>text</gradient>` | A gradient from the first colour to the second |
+| `\n` | A new line |
+
+**Verification screen:** `{code}` is the player's code and must be in the message. `{invite}` is the Discord invite without
+`https://`, because players cannot click or copy text on that screen and have to type it over. Without an invite, a line
+with `{invite}` is left out unless it also has `{code}`. At most 1024 characters.
+
+**Join and leave messages:** use `{player}`, `{server}` (the `displayName`, or else the `serverId`) and `{rank}` (the FTB Ranks
+or LuckPerms rank as `[Rank]`, in its own colours). A player without a rank gets no gap. At most 256 characters each.
+
+- `join` and `leave` replace the vanilla lines in chat. The server console keeps the vanilla lines, so panels and log tools
+  still recognise them. Players hidden by a vanish mod or `hiddenPlayers` also keep the vanilla handling.
+- `discordJoin` and `discordLeave` are sent as plain text, without colours. In hub mode the hub decides where it shows them.
+- Set `enabled` to `false` to go back to the vanilla lines and the built-in Discord text.
+
+An empty message uses its default. Run `/bdl reload` after a change.
 
 ## Role Sync
 
@@ -223,7 +266,7 @@ if you trust everyone who can reach the hub. Commands run with console permissio
 - **Startup and config failures** block admission until fixed. That covers a config that cannot be read or fails
   validation, and a mode that fails to start. Setting `mode` to `disabled` is the only way to turn the mod off, and then
   joins work as in vanilla.
-- **Plain denials:** kick messages are generic. A banned player only sees that they cannot join, with no ban reason,
+- **Plain denials:** all other kick messages are generic. A banned player only sees that they cannot join, with no ban reason,
   Discord name or role name.
 - **Minimal data:** chat, join and leave events, and player names and UUIDs leave the server. Console output is redacted
   first: tokens, webhook URLs, configured secrets, IP addresses, six-digit codes and the arguments of commands such as
@@ -251,7 +294,7 @@ Part of a small set of server-side mods that work alone and pick each other up w
 
 With Java 21, run `./gradlew :1.21.1-neoforge:build`. Replace `1.21.1-neoforge` with any `<version>-<loader>` target.
 Tests run as part of `build`, or on their own with `:1.21.1-neoforge:test`. JARs end up in
-`versions/<target>/build/libs/`. Only libraries that ship with Minecraft are used, so nothing is bundled into the JAR.
+`versions/<target>/build/libs/`. Only libraries that ship with Minecraft or the mod loader are used, so nothing is bundled into the JAR.
 
 To check test results and packaged JARs after a build, run `python3 scripts/verify_jars.py [target...]`.
 

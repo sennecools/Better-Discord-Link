@@ -91,7 +91,7 @@ final class DiscordText {
         return blocks;
     }
 
-    static String event(JsonObject data) {
+    static String event(JsonObject data, boolean customJoinLeave) {
         String event = Json.str(data, "event");
         String name = "**" + escape(Json.str(data, "name")) + "**";
         String text = Json.str(data, "text");
@@ -104,8 +104,8 @@ final class DiscordText {
             case "started" -> "🟢 Server started";
             case "stopping" -> "🟠 Server is stopping";
             case "stopped" -> "🔴 Server stopped";
-            case "join" -> "📥 " + name + " joined the game";
-            case "leave" -> "📤 " + name + " left the game";
+            case "join" -> "📥 " + (customJoinLeave && body != null ? body : name + " joined the game");
+            case "leave" -> "📤 " + (customJoinLeave && body != null ? body : name + " left the game");
             case "death" -> "💀 " + (body != null ? body : name + " died");
             case "advancement" -> advancement(name, data, body);
             case "maintenance" -> "🛠 " + (body != null ? body : "Maintenance mode changed");

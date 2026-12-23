@@ -322,7 +322,7 @@ final class ChatFormat {
         return raw.charAt(at + 1) == '#' ? 8 : 2;
     }
 
-    private static Style code(String raw, int at, Style base, Style current) {
+    static Style code(String raw, int at, Style base, Style current) {
         char key = raw.charAt(at + 1);
         if (key == '#') {
             if (at + 8 > raw.length()) {

@@ -6,6 +6,7 @@ import com.mojang.brigadier.CommandDispatcher;
 import java.io.IOException;
 import java.nio.file.Path;
 import net.minecraft.commands.CommandSourceStack;
+import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import org.slf4j.Logger;
@@ -138,6 +139,18 @@ public final class RuntimeBridge {
         if (current != null) {
             current.leave(player);
         }
+    }
+
+    /** The configured in-game join line, or null to keep the vanilla one. */
+    public static Component joinMessage(ServerPlayer player) {
+        Session current = session;
+        return current == null ? null : current.joinMessage(player);
+    }
+
+    /** The configured in-game leave line, or null to keep the vanilla one. */
+    public static Component leaveMessage(ServerPlayer player) {
+        Session current = session;
+        return current == null ? null : current.leaveMessage(player);
     }
 
     public static void chat(ServerPlayer player, String text) {
