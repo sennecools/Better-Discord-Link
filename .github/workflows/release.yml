@@ -135,18 +135,15 @@ jobs:
 
       - name: Create GitHub release
         if: env.CREATE_GITHUB_RELEASE == 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ steps.version.outputs.tag }}
-          TITLE: ${{ steps.version.outputs.title }}
-        run: |
-          if gh release view "$TAG" > /dev/null 2>&1; then
-            gh release edit "$TAG" --title "$TITLE" --notes-file release-notes.md
-            gh release upload "$TAG" dist/*.jar --clobber
-          else
-            gh release create "$TAG" dist/*.jar --title "$TITLE" --notes-file release-notes.md --target "$GITHUB_SHA"
-          fi
-          echo "Released $TITLE: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/$TAG" >> "$GITHUB_STEP_SUMMARY"
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.version.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          name: ${{ steps.version.outputs.title }}
+          body_path: release-notes.md
+          generate_release_notes: true
+          files: dist/*.jar
+          fail_on_unmatched_files: true
 
       - name: Publish to Modrinth
         if: env.PUBLISH_MODRINTH == 'true'

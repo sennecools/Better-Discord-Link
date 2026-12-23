@@ -5,11 +5,14 @@
 
 **Discord chat bridge, account verification and role sync for NeoForge and Fabric servers.**
 
-[![Minecraft versions](https://img.shields.io/badge/minecraft-1.21%20--%201.21.11-62B47A)](https://github.com/sennecools/Better-Discord-Link)
-[![Loaders](https://img.shields.io/badge/loader-NeoForge%20%7C%20Fabric-F16436)](https://github.com/sennecools/Better-Discord-Link)
-![Side](https://img.shields.io/badge/side-server--side-4FACFE)
-[![License](https://img.shields.io/badge/license-MIT-lightgrey)](LICENSE)
-[![Build](https://github.com/sennecools/Better-Discord-Link/actions/workflows/build.yml/badge.svg)](https://github.com/sennecools/Better-Discord-Link/actions/workflows/build.yml)
+[![CI](https://github.com/sennecools/Better-Discord-Link/actions/workflows/ci.yml/badge.svg)](https://github.com/sennecools/Better-Discord-Link/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/sennecools/Better-Discord-Link?label=version&color=blue)](https://github.com/sennecools/Better-Discord-Link/releases)
+[![Minecraft 1.21 to 1.21.11](https://img.shields.io/badge/minecraft-1.21%20--%201.21.11-62B47A)](#compatibility)
+[![Loaders: NeoForge and Fabric](https://img.shields.io/badge/loader-NeoForge%20%7C%20Fabric-F16436)](#compatibility)
+[![Side: dedicated server](https://img.shields.io/badge/side-server-4FACFE)](#compatibility)
+[![License: MIT](https://img.shields.io/badge/license-MIT-lightgrey)](LICENSE)
+
+[Quick Start](#quick-start) · [Configuration](#configuration) · [Commands](#commands-and-permissions) · [Troubleshooting](#troubleshooting) · [Building](#building)
 
 </div>
 
@@ -22,16 +25,18 @@ to their Discord account before they can join, and Discord roles can grant ranks
 | | |
 |---|---|
 | **Side** | Dedicated server only. Players join with a vanilla client and install nothing. It does nothing in singleplayer or on LAN worlds. |
-| **Minecraft** | 1.21 to 1.21.11, with a separate JAR for each version |
+| **Minecraft** | Every version from 1.21 to 1.21.11, with a separate JAR for each version and loader |
 | **Loader** | NeoForge, or Fabric (Fabric Loader 0.16.9 or newer, plus [Fabric API](https://modrinth.com/mod/fabric-api)) |
 | **Java** | 21 |
-| **Optional mods** | FTB Ranks, LuckPerms, Better Leveling, Vanish (Fabric), VanishMod (NeoForge) |
+| **Optional mods** | FTB Ranks, LuckPerms, Better Leveling, Better UI, Vanish (Fabric), VanishMod (NeoForge) |
 
 ## Features
 
-- **Two-way chat** between Minecraft and a Discord channel.
+- **Two-way chat** between Minecraft and a Discord channel, with clickable links and quoted replies.
+- **Live edits and reactions:** with a hub and Better UI, Discord edits and reaction counts update the chat line in game.
 - **Account verification:** unlinked players get a short code when they try to join and finish linking on Discord.
-- **Your own messages:** style the verification screen and the join and leave messages with colours and gradients.
+- **Styled disconnect screen:** give the verification screen your own text, colours and gradients.
+- **Custom join and leave messages:** your own style in game, with the player's rank if you like, and a separate text for Discord.
 - **Role sync:** map Discord roles to FTB Ranks ranks or LuckPerms groups.
 - **Discord bans** keep a player out of the server.
 - **Role gates:** require a Discord role to join, or keep players with certain roles out.
@@ -47,7 +52,7 @@ to their Discord account before they can join, and Discord roles can grant ranks
 
 ![A Discord reply shown as a quoted header, followed by a clickable link from Discord](docs/screenshots/discord-reply-links.png)
 
-## Installation
+## Quick Start
 
 1. **Add the mod.** Put the JAR for your loader and exact Minecraft version in the server's `mods/` folder. Its name looks
    like `betterdiscordlink-<loader>-<minecraft version>-<mod version>.jar`. On Fabric, add Fabric API too. If there is no
@@ -56,6 +61,8 @@ to their Discord account before they can join, and Discord roles can grant ranks
 2. **Start the server once.** This creates `config/betterdiscordlink/config.json`. The mod stays off until you pick a mode.
 3. **Fill in the config.** Copy the example for [Hub mode](#hub-mode) or [Discord mode](#discord-mode), replace the
    placeholder values and run `/bdl reload`. `/bdl status` should then say `Connected: yes`.
+4. **Link your account.** Join the server, then run the `/verify <code>` command from the disconnect screen in Discord and
+   join again.
 
 If you use hub mode, set the hub up first. With the default settings nobody can join until the link data has loaded.
 
@@ -316,6 +323,18 @@ or LuckPerms rank as `[Rank]`, in its own colours). A player without a rank gets
 
 An empty message uses its default. Run `/bdl reload` after a change.
 
+## Live Edits and Reactions
+
+In hub mode, a chat line can keep following its Discord message after it appears in game:
+
+- **Edits:** when a Discord message is edited, its line in game shows the new text.
+- **Reactions:** Discord reactions appear with their counts, for both standard and custom emoji.
+- **Player chat:** a message typed in Minecraft is linked to its Discord post, so reactions to that post show up too.
+
+This needs a hub that sends these updates and [Better UI](https://github.com/sennecools/Better-UI) on both the server and
+the player's client. There is nothing to configure. Everyone else gets the same messages as normal chat lines that do not
+change, and players who turned global chat off get no updates. In `discord` mode, edits and reactions are not relayed.
+
 ## Role Sync
 
 `roleMappings` ties a Discord role ID to one or more entries written as `ftbranks:<rank>` or `luckperms:<group>`:
@@ -433,18 +452,38 @@ your Minecraft version, loader and `latest.log`, and remove any tokens first.
 Part of a small set of server-side mods that work alone and pick each other up when installed together:
 [SimpleEconomy](https://modrinth.com/mod/simple-economies) for money and shops,
 [Better Leveling](https://github.com/sennecools/Better-Leveling) for levels and daily challenges,
-[Better-RTP](https://github.com/sennecools/Better-RTP) for random teleports and
-[Better TabList](https://modrinth.com/mod/better-tablist) for the tab list.
+[Better-RTP](https://github.com/sennecools/Better-RTP) for random teleports,
+[Better TabList](https://modrinth.com/mod/better-tablist) for the tab list and
+[Better UI](https://github.com/sennecools/Better-UI) for live Discord edits and reactions in chat.
 
 <!-- modrinth-end -->
 
 ## Building
 
-With Java 21, run `./gradlew :1.21.1-neoforge:build`. Replace `1.21.1-neoforge` with any `<version>-<loader>` target.
-Tests run as part of `build`, or on their own with `:1.21.1-neoforge:test`. JARs end up in
-`versions/<target>/build/libs/`. Only libraries that ship with Minecraft or the mod loader are used, so nothing is bundled into the JAR.
+You need Git and Java 21. This builds and tests the JAR for one target:
 
-To check test results and packaged JARs after a build, run `python3 scripts/verify_jars.py [target...]`.
+```sh
+git clone https://github.com/sennecools/Better-Discord-Link.git
+cd Better-Discord-Link
+./gradlew :1.21.1-neoforge:build
+```
+
+A target is `<minecraft version>-<loader>`, so `1.21.11-fabric` works the same way. There are 24: every version from 1.21 to
+1.21.11, for both `fabric` and `neoforge`.
+
+| To do this | Run |
+|---|---|
+| Build and test one target | `./gradlew :<target>:build` |
+| Only run its tests | `./gradlew :<target>:test` |
+| Check test results and JARs of built targets | `python3 scripts/verify_jars.py <target>...` |
+| Check all 24 targets | `python3 scripts/verify_jars.py` |
+
+The JAR for your server is `versions/<target>/build/libs/betterdiscordlink-<loader>-<minecraft version>-<mod version>.jar`.
+The `-sources.jar` next to it only holds the source code. Only libraries that ship with Minecraft or the mod loader are
+used, so nothing is bundled into the JAR.
+
+[CI](https://github.com/sennecools/Better-Discord-Link/actions/workflows/ci.yml) builds, tests and checks all 24 targets on
+every push to `master` and every pull request, and attaches the JARs to the run.
 
 ## License
 
