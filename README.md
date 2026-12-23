@@ -48,9 +48,9 @@ to their Discord account before they can join, and Discord roles can grant ranks
 
 ## Screenshots
 
-![Two servers, StoneBlock 4 on top and All of Create below, sharing chat with each other and with Discord](docs/screenshots/cross-server-chat.png)
+![Rendered view of a Survival server, with messages from a player on the Creative server and from Discord next to local chat](docs/screenshots/cross-server-chat.png)
 
-![A Discord reply shown as a quoted header, followed by a clickable link from Discord](docs/screenshots/discord-reply-links.png)
+![Rendered view of a Creative server, with a Discord reply shown under a quoted header and a clickable link](docs/screenshots/discord-reply-links.png)
 
 ## Quick Start
 
