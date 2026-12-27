@@ -1,6 +1,7 @@
 package com.betterdiscordlink.mixin.server;
 
 import com.betterdiscordlink.minecraft.RuntimeBridge;
+import com.betterdiscordlink.minecraft.events.EventRelay;
 import com.betterdiscordlink.mixin.JoinLeaveBroadcast;
 import com.betterdiscordlink.mixin.LoginGate;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
@@ -51,6 +52,16 @@ public abstract class PlayerListMixin {
     @WrapOperation(method = "placeNewPlayer", at = @At(value = "INVOKE", target = "Lnet/minecraft/server/players/PlayerList;broadcastSystemMessage(Lnet/minecraft/network/chat/Component;Z)V"))
     private void betterdiscordlink$join(PlayerList list, Component message, boolean overlay, Operation<Void> original, @Local(argsOnly = true) ServerPlayer player) {
         JoinLeaveBroadcast.send(list, message, RuntimeBridge.joinMessage(player), overlay, original);
+    }
+
+    @Inject(method = {"placeNewPlayer", "remove"}, at = @At("RETURN"))
+    private void betterdiscordlink$playersChanged(CallbackInfo ci) {
+        EventRelay.players(((PlayerList) (Object) this).getPlayers());
+    }
+
+    @Inject(method = "respawn", at = @At("RETURN"))
+    private void betterdiscordlink$playerReplaced(CallbackInfoReturnable<ServerPlayer> cir) {
+        EventRelay.players(((PlayerList) (Object) this).getPlayers());
     }
 
     @Inject(method = "broadcastChatMessage(Lnet/minecraft/network/chat/PlayerChatMessage;Lnet/minecraft/commands/CommandSourceStack;Lnet/minecraft/network/chat/ChatType$Bound;)V", at = @At("HEAD"))

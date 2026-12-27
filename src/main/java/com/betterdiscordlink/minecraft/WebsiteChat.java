@@ -29,6 +29,7 @@ public final class WebsiteChat {
     private WebsiteChat() {
     }
 
+    /** The listener is called on the chat thread, which every player's chat waits for, so it must not block. */
     public static AutoCloseable subscribe(Consumer<String> listener) {
         Objects.requireNonNull(listener, "listener");
         Consumer<String> subscription = listener::accept;

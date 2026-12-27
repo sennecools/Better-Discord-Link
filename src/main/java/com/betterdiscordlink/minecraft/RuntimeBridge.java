@@ -5,6 +5,7 @@ import com.betterdiscordlink.config.Config;
 import com.mojang.brigadier.CommandDispatcher;
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.List;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
@@ -14,6 +15,8 @@ import org.slf4j.LoggerFactory;
 
 public final class RuntimeBridge {
     private static final Logger LOGGER = LoggerFactory.getLogger("betterdiscordlink");
+
+    private static final OnlinePlayers ONLINE = new OnlinePlayers();
 
     private static MinecraftServer server;
     private static Path directory;
@@ -68,6 +71,7 @@ public final class RuntimeBridge {
             current.event("stopped", null, "Server has stopped", null, null);
         }
         shutdown();
+        ONLINE.update(List.of());
         server = null;
     }
 
@@ -125,6 +129,11 @@ public final class RuntimeBridge {
             case FAILED -> "failed to start, logins are blocked until fixed and reloaded";
             case STARTING -> "starting, logins are blocked";
         };
+    }
+
+    /** Takes over the server's player list after every change to it; server thread only. */
+    public static void players(List<ServerPlayer> players) {
+        ONLINE.update(players);
     }
 
     public static void join(ServerPlayer player) {
@@ -215,7 +224,7 @@ public final class RuntimeBridge {
         mode = config.mode;
         Session created;
         try {
-            created = new Session(server, directory, config, loader, mcVersion);
+            created = new Session(server, ONLINE, directory, config, loader, mcVersion);
         } catch (IOException | RuntimeException e) {
             fail("Better Discord Link failed to start in " + mode + " mode", e);
             return;

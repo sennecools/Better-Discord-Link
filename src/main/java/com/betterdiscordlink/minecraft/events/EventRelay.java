@@ -3,6 +3,7 @@ package com.betterdiscordlink.minecraft.events;
 import com.betterdiscordlink.minecraft.RuntimeBridge;
 import com.mojang.brigadier.CommandDispatcher;
 import java.nio.file.Path;
+import java.util.List;
 import net.minecraft.advancements.AdvancementHolder;
 import net.minecraft.advancements.DisplayInfo;
 import net.minecraft.commands.CommandSourceStack;
@@ -43,6 +44,10 @@ public final class EventRelay {
 
     public static void commands(CommandDispatcher<CommandSourceStack> dispatcher) {
         guard("register", () -> RuntimeBridge.register(dispatcher));
+    }
+
+    public static void players(List<ServerPlayer> players) {
+        guard("players", () -> RuntimeBridge.players(players));
     }
 
     public static void join(ServerPlayer player) {

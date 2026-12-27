@@ -14,7 +14,7 @@ import net.minecraft.server.level.ServerPlayer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-/** Optional Better UI bridge for Discord chat lines that can be edited and reacted to; server thread only. */
+/** Optional Better UI bridge for updatable chat lines; sendLocalChat and sendLink belong to the server thread. */
 final class BetterUiChat {
     static final String API = "com.senne.betterui.DiscordBridge";
     // Better UI logs an error for every longer line it is asked to name.
@@ -36,7 +36,7 @@ final class BetterUiChat {
             return size() > MAX_LOCAL_MESSAGES;
         }
     };
-    private boolean failureLogged;
+    private volatile boolean failureLogged;
 
     private BetterUiChat(Api api, LocalApi localApi) {
         this.api = api;

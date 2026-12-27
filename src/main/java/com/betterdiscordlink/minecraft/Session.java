@@ -48,10 +48,12 @@ final class Session implements AutoCloseable {
     private final ConsoleRelay console;
     private final VanishAdapter vanish;
     private final BetterUiChat betterUi = BetterUiChat.load();
+    private final ChatDelivery chat;
     private ScheduledExecutorService scheduler;
     private volatile boolean closed;
 
-    Session(MinecraftServer server, Path directory, Config config, String loader, String mcVersion) throws IOException {
+    Session(MinecraftServer server, OnlinePlayers online, Path directory, Config config, String loader, String mcVersion)
+            throws IOException {
         this.server = server;
         this.vanish = VanishAdapter.load(config.hiddenPlayers);
         Bridge created = new Bridge(directory, config, mcVersion, loader, this::inbound);
@@ -70,6 +72,7 @@ final class Session implements AutoCloseable {
         this.bridge = created;
         this.integrations = integrationsCreated;
         this.console = consoleCreated;
+        this.chat = new ChatDelivery(created, betterUi, online, new ChatOnServerThread());
     }
 
     Bridge bridge() {
@@ -292,8 +295,33 @@ final class Session implements AutoCloseable {
     }
 
     private void inbound(String type, JsonObject data) {
-        if (!closed) {
-            onServerThread(() -> handle(type, data));
+        if (closed) {
+            return;
+        }
+        switch (type) {
+            case "chat.discord", "chat.edit", "chat.reactions", "chat.linked", "chat.remote" -> chat.receive(type, data);
+            case "identity.changed" -> onServerThread(integrations::reconcile);
+            case "server.command" -> onServerThread(() -> remoteCommand(data));
+            default -> LOGGER.debug("Ignoring inbound Better Discord Link message {}", type);
+        }
+    }
+
+    private final class ChatOnServerThread implements ChatDelivery.ServerThread {
+        @Override
+        public void log(Component line) {
+            onServerThread(() -> server.sendSystemMessage(line));
+        }
+
+        @Override
+        public void link(String localMessageId, String messageId, Runnable done) {
+            // Waits as long as the line's name does, so a fast link cannot overtake it.
+            onServerThread(() -> afterBroadcast(() -> {
+                try {
+                    forGlobalPlayers(player -> betterUi.sendLink(player, localMessageId, messageId));
+                } finally {
+                    done.run();
+                }
+            }));
         }
     }
 
@@ -329,57 +357,6 @@ final class Session implements AutoCloseable {
                 }
             }
         };
-    }
-
-    private void handle(String type, JsonObject data) {
-        switch (type) {
-            case "chat.discord" -> {
-                if (!bridge.globalEnabled()) {
-                    return;
-                }
-                WebsiteChat.publishDiscord(data, bridge.config().serverId);
-                String messageId = DiscordUpdates.messageId(data);
-                var chat = ChatFormat.discordLine(data);
-                forGlobalPlayers(player -> {
-                    if (!betterUi.sendChat(player, messageId, chat.line(), chat.bodyIndex())) {
-                        player.sendSystemMessage(chat.line());
-                    }
-                });
-                server.sendSystemMessage(chat.line());
-            }
-            case "chat.edit" -> {
-                String messageId = DiscordUpdates.messageId(data);
-                Component content = DiscordUpdates.edit(data);
-                if (messageId != null && content != null) {
-                    forGlobalPlayers(player -> betterUi.sendEdit(player, messageId, content));
-                }
-            }
-            case "chat.reactions" -> {
-                String messageId = DiscordUpdates.messageId(data);
-                DiscordUpdates.Reactions reactions = DiscordUpdates.reactions(data);
-                if (messageId != null && reactions != null) {
-                    forGlobalPlayers(player ->
-                            betterUi.sendReactions(player, messageId, reactions.emoji(), reactions.counts()));
-                }
-            }
-            case "chat.linked" -> {
-                String localMessageId = ChatFormat.string(data, "localMessageId");
-                String messageId = DiscordUpdates.messageId(data);
-                if (messageId != null) {
-                    // Waits as long as the line's name does, so a fast link cannot overtake it.
-                    afterBroadcast(() -> forGlobalPlayers(player ->
-                            betterUi.sendLink(player, localMessageId, messageId)));
-                }
-            }
-            case "chat.remote" -> {
-                Component line = ChatFormat.remote(data);
-                forGlobalPlayers(player -> player.sendSystemMessage(line));
-                server.sendSystemMessage(line);
-            }
-            case "identity.changed" -> integrations.reconcile();
-            case "server.command" -> remoteCommand(data);
-            default -> LOGGER.debug("Ignoring inbound Better Discord Link message {}", type);
-        }
     }
 
     private void forGlobalPlayers(Consumer<ServerPlayer> action) {
@@ -443,6 +420,7 @@ final class Session implements AutoCloseable {
     public void close() {
         closed = true;
         stopTimer();
+        chat.close();
         try {
             if (console != null) {
                 console.close();
