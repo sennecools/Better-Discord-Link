@@ -35,6 +35,21 @@ public final class Config {
     public static final List<String> DEFAULT_REMOTE_PREFIXES = List.of("list", "tps", "say", "whitelist", "kick", "bdl");
     public static final String DEFAULT_MAINTENANCE_MESSAGE = "Server is currently in maintenance mode. Please check Discord for updates!";
     public static final String DEFAULT_VERIFICATION_MESSAGE = """
+            &r
+            &f&lOne step left!&r
+
+
+            {big_code}
+
+
+            <#DDDDDD>1.  Join our Discord:  <#5CE1FF>{invite}
+
+            <#DDDDDD>2.  Type there:  <#6DFF7A>/verify {code}
+
+
+            <#999999>Then join again. You only do this once.""";
+    /** Default up to 1.1.1: still shown for codes that cannot be drawn large. */
+    public static final String PREVIOUS_VERIFICATION_MESSAGE = """
             &6&lThis server is whitelisted!
 
             &f1. Join our Discord
@@ -187,6 +202,9 @@ public final class Config {
         }
         maintenanceMessage = cleanOr(maintenanceMessage, DEFAULT_MAINTENANCE_MESSAGE);
         verificationMessage = cleanOr(verificationMessage, DEFAULT_VERIFICATION_MESSAGE);
+        if (verificationMessage.equals(PREVIOUS_VERIFICATION_MESSAGE)) {
+            verificationMessage = DEFAULT_VERIFICATION_MESSAGE;
+        }
         if (joinLeaveMessages == null) {
             joinLeaveMessages = new JoinLeaveMessages();
         }
@@ -233,8 +251,8 @@ public final class Config {
         if (!discordInvite.isEmpty() && !isUrl(discordInvite, Set.of("https"))) {
             problems.add("discordInvite must be an https URL");
         }
-        if (!verificationMessage.contains("{code}")) {
-            problems.add("verificationMessage must contain {code}");
+        if (!verificationMessage.contains("{code}") && !verificationMessage.contains("{big_code}")) {
+            problems.add("verificationMessage must contain {code} or {big_code}");
         }
         if (verificationMessage.length() > MAX_VERIFICATION_MESSAGE) {
             problems.add("verificationMessage must be at most " + MAX_VERIFICATION_MESSAGE + " characters");

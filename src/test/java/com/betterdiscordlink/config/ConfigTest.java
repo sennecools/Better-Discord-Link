@@ -59,12 +59,31 @@ class ConfigTest {
     }
 
     @Test
+    void aSavedPreviousDefaultBecomesTheNewOneAndAChangedMessageStays() throws IOException {
+        String previous = Config.PREVIOUS_VERIFICATION_MESSAGE.replace("\n", "\\n");
+        write("{\"verificationMessage\": \"" + previous + "\"}");
+        assertEquals(Config.DEFAULT_VERIFICATION_MESSAGE, Config.load(dir).verificationMessage);
+
+        write("{\"verificationMessage\": \"" + previous + "!\"}");
+        assertEquals(Config.PREVIOUS_VERIFICATION_MESSAGE + "!", Config.load(dir).verificationMessage);
+
+        write("{\"verificationMessage\": \"{big_code}\"}");
+        assertEquals("{big_code}", Config.load(dir).verificationMessage);
+    }
+
+    @Test
+    void theNewDefaultSurvivesBeingWrittenAndReadAgain() throws IOException {
+        Config.load(dir);
+        assertEquals(Config.DEFAULT_VERIFICATION_MESSAGE, Config.load(dir).verificationMessage);
+    }
+
+    @Test
     void unusableMessagesAreRejected() {
         write("""
                 {"verificationMessage": "Join our Discord", "joinLeaveMessages": {"leave": "%s"}}
                 """.formatted("x".repeat(257)));
         IOException error = assertThrows(IOException.class, () -> Config.load(dir));
-        assertTrue(error.getMessage().contains("verificationMessage must contain {code}"), error.getMessage());
+        assertTrue(error.getMessage().contains("verificationMessage must contain {code} or {big_code}"), error.getMessage());
         assertTrue(error.getMessage().contains("joinLeaveMessages must be at most 256"), error.getMessage());
     }
 

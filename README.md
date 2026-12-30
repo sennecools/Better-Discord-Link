@@ -290,7 +290,7 @@ that does not have these fields yet uses them too:
 
 ```json
 {
-  "verificationMessage": "&6&lThis server is whitelisted!\n\n&f1. Join our Discord\n&b&n{invite}\n\n&f2. Run this command on Discord\n&a&l/verify {code}",
+  "verificationMessage": "&r\n&f&lOne step left!&r\n\n\n{big_code}\n\n\n<#DDDDDD>1.  Join our Discord:  <#5CE1FF>{invite}\n\n<#DDDDDD>2.  Type there:  <#6DFF7A>/verify {code}\n\n\n<#999999>Then join again. You only do this once.",
   "joinLeaveMessages": {
     "enabled": true,
     "join": "&a+ &f{player} &7joined",
@@ -309,9 +309,17 @@ that does not have these fields yet uses them too:
 | `<gradient:#FF0000:#FFAA00>text</gradient>` | A gradient from the first colour to the second |
 | `\n` | A new line |
 
-**Verification screen:** `{code}` is the player's code and must be in the message. `{invite}` is the Discord invite without
-`https://`, because players cannot click or copy text on that screen and have to type it over. Without an invite, a line
-with `{invite}` is left out unless it also has `{code}`. At most 1024 characters.
+**Verification screen:** `{code}` is the player's code. `{big_code}` draws it large in blocks, gold to orange; put it on a
+line of its own. The message needs at least one of the two. `{invite}` is the Discord invite without `https://`, because
+players cannot click or copy text on that screen and have to type it over. Without an invite, a line with `{invite}` is left
+out unless it also has `{code}` or `{big_code}`; the default keeps its step 1 without the link. At most 1024 characters.
+
+A code that is not only digits is never drawn large: the default message then uses the plain text of 1.1.1, and a changed
+message shows the code as normal text where `{big_code}` is. With the client option **Force Unicode Font** the large digits
+look uneven, so keep `{code}` in the message too.
+
+A config that still holds the unchanged default of 1.1.1 shows the new default. The file is not rewritten. A changed message
+stays as it is; add `{big_code}` to it to get the large code.
 
 **Join and leave messages:** use `{player}`, `{server}` (the `displayName`, or else the `serverId`) and `{rank}` (the FTB Ranks
 or LuckPerms rank as `[Rank]`, in its own colours). A player without a rank gets no gap. At most 256 characters each.

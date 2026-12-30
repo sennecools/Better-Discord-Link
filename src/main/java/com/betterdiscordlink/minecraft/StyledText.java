@@ -17,7 +17,7 @@ import net.minecraft.util.Mth;
 public final class StyledText {
     private static final String HEX = "#([0-9a-fA-F]{6})";
     private static final Pattern TOKEN = Pattern.compile("<gradient:" + HEX + ":" + HEX + ">(?<body>.*?)</gradient>"
-            + "|<#(?<hex>[0-9a-fA-F]{6})>|(?<code>[&§](?:#[0-9a-fA-F]{6}|[0-9a-fk-orA-FK-OR]))|\\{(?<name>[a-z]+)}",
+            + "|<#(?<hex>[0-9a-fA-F]{6})>|(?<code>[&§](?:#[0-9a-fA-F]{6}|[0-9a-fk-orA-FK-OR]))|\\{(?<name>[a-z_]+)}",
             Pattern.DOTALL);
     private static final Pattern GRAPHEME = Pattern.compile("\\X");
 
@@ -90,7 +90,7 @@ public final class StyledText {
         out.add(new Run(text, style));
     }
 
-    private static int mix(int from, int to, float progress) {
+    static int mix(int from, int to, float progress) {
         int color = 0;
         for (int shift = 16; shift >= 0; shift -= 8) {
             color |= Math.round(Mth.lerp(progress, from >> shift & 0xFF, to >> shift & 0xFF)) << shift;
