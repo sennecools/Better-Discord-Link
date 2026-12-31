@@ -31,7 +31,8 @@ public abstract class PlayerListMixin {
     /*@Inject(method = "canPlayerLogin", at = @At("RETURN"), cancellable = true)
     private void betterdiscordlink$admit(SocketAddress address, NameAndId player, CallbackInfoReturnable<Component> cir) {
         if (cir.getReturnValue() == null) {
-            Component denial = LoginGate.admit(player.id(), player.name());
+            boolean operator = ((PlayerList) (Object) this).isOp(player);
+            Component denial = LoginGate.admit(player.id(), player.name(), operator);
             if (denial != null) {
                 cir.setReturnValue(denial);
             }
@@ -41,7 +42,8 @@ public abstract class PlayerListMixin {
     @Inject(method = "canPlayerLogin", at = @At("RETURN"), cancellable = true)
     private void betterdiscordlink$admit(SocketAddress address, GameProfile profile, CallbackInfoReturnable<Component> cir) {
         if (cir.getReturnValue() == null) {
-            Component denial = LoginGate.admit(profile.getId(), profile.getName());
+            boolean operator = ((PlayerList) (Object) this).isOp(profile);
+            Component denial = LoginGate.admit(profile.getId(), profile.getName(), operator);
             if (denial != null) {
                 cir.setReturnValue(denial);
             }

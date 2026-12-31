@@ -1,12 +1,18 @@
 package com.betterdiscordlink.mixin;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.betterdiscordlink.config.Config;
+import com.betterdiscordlink.core.AdmissionPolicy;
 import com.betterdiscordlink.minecraft.BigDigits;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Stream;
 import net.minecraft.ChatFormatting;
 import net.minecraft.SharedConstants;
@@ -137,5 +143,124 @@ class LoginGateTest {
         Component message = LoginGate.verification("<gradient:#FF0000:#0000FF>ab</gradient>\n<#00FF00>{code}", "482910", "");
         assertEquals("ab\n482910", message.getString());
         assertTrue(message.getSiblings().contains(Component.literal("482910").withStyle(Style.EMPTY.withColor(0x00FF00))));
+    }
+
+    @Test
+    void allowingDownstreamAdmitsWhenMaintenanceIsOff() {
+        Config config = new Config();
+        assertNull(LoginGate.admit(false, false, config, AdmissionPolicy.Decision::allow, ""));
+    }
+
+    @Test
+    void challengeDownstreamKeepsPrivateDenial() {
+        Config config = new Config();
+        var shown = LoginGate.admit(false, false, config,
+                () -> AdmissionPolicy.Decision.challenge("765432", AdmissionPolicy.VERIFY), "https://discord.gg/example");
+        assertNotNull(shown);
+        assertEquals(AdmissionPolicy.VERIFY, shown.getString());
+        assertEquals(LoginGate.verification(config.verificationMessage, "765432", "https://discord.gg/example"),
+                LoginGate.outgoing(shown));
+    }
+
+    @Test
+    void maintenanceDeniesNonOpsBeforeDownstreamRuns() {
+        Config config = new Config();
+        config.maintenanceMode = true;
+        AtomicBoolean called = new AtomicBoolean();
+        var denial = LoginGate.admit(false, false, config, () -> {
+            called.set(true);
+            return AdmissionPolicy.Decision.allow();
+        }, "");
+        assertNotNull(denial);
+        assertEquals(Config.DEFAULT_MAINTENANCE_MESSAGE, denial.getString());
+        assertFalse(called.get());
+    }
+
+    @Test
+    void opExemptionKeepsNormalVerification() {
+        Config config = new Config();
+        config.maintenanceMode = true;
+        AtomicInteger calls = new AtomicInteger();
+        assertNull(LoginGate.admit(true, false, config, () -> {
+            calls.incrementAndGet();
+            return AdmissionPolicy.Decision.allow();
+        }, ""));
+        var denial = LoginGate.admit(true, false, config, () -> {
+            calls.incrementAndGet();
+            return AdmissionPolicy.Decision.deny(AdmissionPolicy.BANNED);
+        }, "");
+        assertEquals(2, calls.get());
+        assertEquals(AdmissionPolicy.BANNED, denial.getString());
+    }
+
+    @Test
+    void opExemptionCanBeDisabled() {
+        Config config = new Config();
+        config.maintenanceMode = true;
+        config.allowOpsDuringMaintenance = false;
+        AtomicBoolean called = new AtomicBoolean();
+        var denial = LoginGate.admit(true, false, config, () -> {
+            called.set(true);
+            return AdmissionPolicy.Decision.allow();
+        }, "");
+        assertNotNull(denial);
+        assertEquals(Config.DEFAULT_MAINTENANCE_MESSAGE, denial.getString());
+        assertFalse(called.get());
+    }
+
+    @Test
+    void customMaintenanceMessageIsShownAndBlankFallsBack() {
+        Config config = new Config();
+        config.maintenanceMode = true;
+        config.maintenanceMessage = "Back at noon";
+        assertEquals("Back at noon", LoginGate.admit(false, false, config, null, null).getString());
+        config.maintenanceMessage = "  ";
+        assertEquals(Config.DEFAULT_MAINTENANCE_MESSAGE,
+                LoginGate.admit(false, false, config, null, null).getString());
+    }
+
+    @Test
+    void disabledModeStillHonoursMaintenance() {
+        Config config = new Config();
+        assertNull(LoginGate.admit(false, false, config, null, null));
+        config.maintenanceMode = true;
+        assertEquals(Config.DEFAULT_MAINTENANCE_MESSAGE,
+                LoginGate.admit(false, false, config, null, null).getString());
+        assertNull(LoginGate.admit(true, false, config, null, null));
+    }
+
+    @Test
+    void blockedStartupFailsClosedAheadOfMaintenance() {
+        Config config = new Config();
+        config.maintenanceMode = true;
+        config.maintenanceMessage = "Maintenance";
+        AtomicBoolean called = new AtomicBoolean();
+        var denial = LoginGate.admit(true, true, config, () -> {
+            called.set(true);
+            return AdmissionPolicy.Decision.allow();
+        }, "");
+        assertEquals(AdmissionPolicy.UNAVAILABLE, denial.getString());
+        assertFalse(called.get());
+    }
+
+    @Test
+    void nullConfigMeansNoMaintenanceGate() {
+        assertNull(LoginGate.admit(false, false, null, AdmissionPolicy.Decision::allow, ""));
+    }
+
+    @Test
+    void maintenanceTogglesLive() {
+        Config config = new Config();
+        assertNull(LoginGate.admit(false, false, config, AdmissionPolicy.Decision::allow, ""));
+        config.maintenanceMode = true;
+        assertNotNull(LoginGate.admit(false, false, config, AdmissionPolicy.Decision::allow, ""));
+        config.maintenanceMode = false;
+        assertNull(LoginGate.admit(false, false, config, AdmissionPolicy.Decision::allow, ""));
+        config.maintenanceMode = true;
+        config.allowOpsDuringMaintenance = false;
+        assertEquals(Config.DEFAULT_MAINTENANCE_MESSAGE,
+                LoginGate.admit(true, false, config, AdmissionPolicy.Decision::allow, "").getString());
+        config.allowOpsDuringMaintenance = true;
+        assertNull(LoginGate.admit(true, false, config, AdmissionPolicy.Decision::allow, ""));
     }
 }

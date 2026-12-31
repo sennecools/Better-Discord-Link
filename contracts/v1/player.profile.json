@@ -1,0 +1,25 @@
+{
+  "v": 1,
+  "type": "player.profile",
+  "id": "00000031-0000-4000-8000-000000000031",
+  "origin": "atm10",
+  "session": "2b7e1516-28ae-4d2a-a6f7-15880928aa01",
+  "seq": 10,
+  "ts": 1797330000144,
+  "data": {
+    "uuid": "066b6326-467e-44ab-8c14-acac086d6168",
+    "name": "Alex",
+    "sampledAt": 1797330000143,
+    "playtimeTicks": 72000,
+    "advancements": ["minecraft:story/mine_stone", "example:goals/atm_star"],
+    "atmStar": true,
+    "truncated": false,
+    "deaths": 3,
+    "mobKills": 412,
+    "playerKills": 0,
+    "blocksMined": 18250,
+    "itemsCrafted": 640,
+    "distanceCm": 9223372036854775807,
+    "skinUrl": "https://textures.minecraft.net/texture/1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef"
+  }
+}

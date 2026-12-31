@@ -82,6 +82,8 @@ default, so the short examples below are complete files. Discord IDs are 17 to 2
 
 ### Hub mode
 
+Hub mode sends [player profile snapshots](docs/player-profiles.md) for visible linked players. Upgrade the hub consumer before installing this version.
+
 ```json
 {
   "mode": "hub",
@@ -217,6 +219,7 @@ The script only creates a secret for `survival`. For every extra server, make on
 | `verificationMessage` | styled text | both | Screen an unlinked player sees, see [Messages](#messages) |
 | `joinLeaveMessages` | on | both | Join and leave messages, see [Messages](#messages) |
 | `globalChat` | `true` | both | Share chat with Discord and other servers. `false` stops chat in both directions; joins, deaths and other events are still sent |
+| `visibleAdvancementsOnly` | `false` | both | Skip advancements with a hidden display or a `recipes/` path |
 | `console` | `false` | both | Relay the server console |
 | `roleMappings` | empty | both | Discord role ID to a list of ranks or groups, see [Role Sync](#role-sync) |
 | `requiredRoleIds` | empty | both | Discord role IDs; a player needs at least one of them to join |

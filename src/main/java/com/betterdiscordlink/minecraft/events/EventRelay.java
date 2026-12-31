@@ -73,12 +73,25 @@ public final class EventRelay {
     public static void advancement(ServerPlayer player, AdvancementHolder advancement) {
         guard("advancement", () -> {
             DisplayInfo display = advancement.value().display().orElse(null);
-            if (display == null || !display.shouldAnnounceChat()
-                    || !announceAdvancements(player)) {
+            if (!shouldRelayAdvancement(advancement.id().toString(), display,
+                    announceAdvancements(player), RuntimeBridge.visibleAdvancementsOnly())) {
                 return;
             }
             RuntimeBridge.advancement(player, display.getTitle().getString(), display.getDescription().getString());
         });
+    }
+
+    static boolean shouldRelayAdvancement(String id, DisplayInfo display, boolean gamerule, boolean visibleOnly) {
+        if (display == null || !display.shouldAnnounceChat() || !gamerule) {
+            return false;
+        }
+        return !visibleOnly || (!display.isHidden() && !isRecipeAdvancement(id));
+    }
+
+    static boolean isRecipeAdvancement(String id) {
+        int colon = id.indexOf(':');
+        String path = colon < 0 ? id : id.substring(colon + 1);
+        return path.startsWith("recipes/");
     }
 
     private static boolean showDeathMessages(ServerPlayer player) {

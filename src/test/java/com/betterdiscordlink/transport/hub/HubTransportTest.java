@@ -644,7 +644,7 @@ class HubTransportTest {
             assertEquals(0, data.get("lastRevision").getAsLong());
             Set<String> capabilities = new TreeSet<>();
             data.getAsJsonArray("capabilities").forEach(e -> capabilities.add(e.getAsString()));
-            assertEquals(Set.of("chat", "chat.updates", "global_chat", "verify", "console", "events", "website_chat"),
+            assertEquals(Set.of("chat", "chat.updates", "global_chat", "verify", "console", "events", "player_profiles", "website_chat"),
                     capabilities);
         } finally {
             bridge.close();

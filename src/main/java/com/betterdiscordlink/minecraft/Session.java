@@ -115,7 +115,10 @@ final class Session implements AutoCloseable {
                 thread.setDaemon(true);
                 return thread;
             });
-            scheduler.scheduleAtFixedRate(() -> onServerThread(() -> status(null)),
+            scheduler.scheduleAtFixedRate(() -> onServerThread(() -> {
+                status(null);
+                server.getPlayerList().getPlayers().forEach(this::profile);
+            }),
                     STATUS_PERIOD_SECONDS, STATUS_PERIOD_SECONDS, TimeUnit.SECONDS);
         }
     }
@@ -151,11 +154,13 @@ final class Session implements AutoCloseable {
     void join(ServerPlayer player) {
         integrations.reconcile();
         event("join", player, discordLine(player, bridge.config().joinLeaveMessages.discordJoin, "joined"), null, null);
+        profile(player);
         status(null);
     }
 
     void leave(ServerPlayer player) {
         event("leave", player, discordLine(player, bridge.config().joinLeaveMessages.discordLeave, "left"), null, null);
+        profile(player);
         status(player);
     }
 
@@ -283,6 +288,18 @@ final class Session implements AutoCloseable {
 
     boolean hidden(ServerPlayer player) {
         return vanish.hidden(player.getUUID(), player);
+    }
+
+    private void profile(ServerPlayer player) {
+        if (!bridge.config().hub() || !bridge.connected()
+                || !bridge.snapshot().links().containsKey(player.getUUID()) || hidden(player)) {
+            return;
+        }
+        try {
+            bridge.send("player.profile", PlayerProfile.capture(player));
+        } catch (RuntimeException e) {
+            LOGGER.warn("Could not capture profile for {}", player.getUUID(), e);
+        }
     }
 
     private void status(ServerPlayer leaving) {

@@ -209,6 +209,69 @@ class ConfigTest {
     }
 
     @Test
+    void maintenanceDefaultsAndCustomConfig() throws IOException {
+        Config defaults = Config.load(dir);
+        assertFalse(defaults.maintenanceMode);
+        assertEquals(Config.DEFAULT_MAINTENANCE_MESSAGE, defaults.maintenanceMessage);
+        assertTrue(defaults.allowOpsDuringMaintenance);
+
+        write("""
+                {"maintenanceMode": true, "maintenanceMessage": " Back soon ", "allowOpsDuringMaintenance": false}
+                """);
+        Config custom = Config.load(dir);
+        assertTrue(custom.maintenanceMode);
+        assertEquals("Back soon", custom.maintenanceMessage);
+        assertFalse(custom.allowOpsDuringMaintenance);
+
+        write("{\"maintenanceMessage\": null}");
+        assertEquals(Config.DEFAULT_MAINTENANCE_MESSAGE, Config.load(dir).maintenanceMessage);
+        write("{\"maintenanceMessage\": \"   \"}");
+        assertEquals(Config.DEFAULT_MAINTENANCE_MESSAGE, Config.load(dir).maintenanceMessage);
+    }
+
+    @Test
+    void setMaintenanceModePublishesLiveAndPersistsWithoutClobberingOtherKeys() throws IOException {
+        write("""
+                {"unknownKey": "keep-me", "maintenanceMode": false, "maintenanceMessage": "Back soon",
+                 "maintenancePendingEdit": 42}
+                """);
+        Config config = Config.load(dir);
+        assertFalse(config.maintenanceMode);
+
+        config.setMaintenanceMode(dir, true);
+        assertTrue(config.maintenanceMode);
+        Config reloaded = Config.load(dir);
+        assertTrue(reloaded.maintenanceMode);
+        assertEquals("Back soon", reloaded.maintenanceMessage);
+        String json = Files.readString(dir.resolve(Config.FILE_NAME));
+        assertTrue(json.contains("\"unknownKey\""));
+        assertTrue(json.contains("keep-me"));
+        assertTrue(json.contains("\"maintenancePendingEdit\""));
+        assertFalse(Files.exists(dir.resolve(Config.FILE_NAME + ".tmp")));
+
+        config.setMaintenanceMode(dir, false);
+        assertFalse(config.maintenanceMode);
+        assertFalse(Config.load(dir).maintenanceMode);
+    }
+
+    @Test
+    void setMaintenanceModeFailureLeavesLiveFieldUnchanged() throws IOException {
+        write("""
+                {"maintenanceMode": false}
+                """);
+        Config config = Config.load(dir);
+        write("{\"maintenanceMode\": ");
+        IOException parseError = assertThrows(IOException.class, () -> config.setMaintenanceMode(dir, true));
+        assertTrue(parseError.getMessage().contains(Config.FILE_NAME));
+        assertFalse(config.maintenanceMode);
+        assertEquals("{\"maintenanceMode\": ", Files.readString(dir.resolve(Config.FILE_NAME)));
+
+        write("[1, 2]");
+        assertThrows(IOException.class, () -> config.setMaintenanceMode(dir, true));
+        assertFalse(config.maintenanceMode);
+    }
+
+    @Test
     void toStringRedactsSecrets() {
         Config config = new Config();
         config.hubToken = "hub-secret";

@@ -19,6 +19,7 @@
       "verify",
       "roles",
       "console",
+      "player_profiles",
       "events"
     ]
   }

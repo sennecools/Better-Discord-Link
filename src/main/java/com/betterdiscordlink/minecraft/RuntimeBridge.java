@@ -24,8 +24,8 @@ public final class RuntimeBridge {
     private static String mcVersion;
     private static volatile Session session;
     private static volatile State state = State.STARTING;
-    private static volatile Config maintenanceConfig;
     private static volatile String mode = Config.MODE_DISABLED;
+    private static volatile Config maintenanceConfig;
     private static boolean running;
 
     enum State { STARTING, ACTIVE, DISABLED, FAILED }
@@ -174,6 +174,11 @@ public final class RuntimeBridge {
         if (current != null) {
             current.event("death", player, text, null, null);
         }
+    }
+
+    public static boolean visibleAdvancementsOnly() {
+        Session current = session;
+        return current != null && current.bridge().config().visibleAdvancementsOnly;
     }
 
     public static void advancement(ServerPlayer player, String title, String description) {

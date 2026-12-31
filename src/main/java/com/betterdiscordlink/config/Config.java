@@ -83,6 +83,7 @@ public final class Config {
     public String verificationMessage = DEFAULT_VERIFICATION_MESSAGE;
     public JoinLeaveMessages joinLeaveMessages = new JoinLeaveMessages();
     public boolean globalChat = true;
+    public boolean visibleAdvancementsOnly = false;
     public boolean console = false;
     public Map<String, List<String>> roleMappings = new LinkedHashMap<>();
     public List<String> requiredRoleIds = new ArrayList<>();

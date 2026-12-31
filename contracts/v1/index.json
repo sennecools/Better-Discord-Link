@@ -14,6 +14,7 @@
   "error",
   "hello",
   "ping",
+  "player.profile",
   "pong",
   "server.command",
   "server.command.result",

@@ -75,6 +75,9 @@ class ContractFixturesTest {
                     "starIcon", Kind.STRING, "rank", Kind.STRING, "text", Kind.STRING))),
             entry("server.event", new Shape("server.event", false, Map.of("event", Kind.STRING, "bootId", Kind.STRING,
                     "text", Kind.STRING))),
+            entry("player.profile", new Shape("player.profile", false, Map.of("uuid", Kind.STRING,
+                    "name", Kind.STRING, "sampledAt", Kind.INTEGER, "playtimeTicks", Kind.INTEGER,
+                    "advancements", Kind.ARRAY, "atmStar", Kind.BOOLEAN, "truncated", Kind.BOOLEAN))),
             entry("server.status", new Shape("server.status", false, Map.of("online", Kind.INTEGER, "max", Kind.INTEGER,
                     "players", Kind.ARRAY, "tps", Kind.NUMBER, "mspt", Kind.NUMBER))),
             entry("server.command", new Shape("server.command", true, Map.of("command", Kind.STRING,
@@ -118,7 +121,7 @@ class ContractFixturesTest {
         wire.addAll(CONTROL_FROM_CLIENT);
         wire.add("pong");
         for (String type : List.of("state.resync", "challenge.reserve", "challenge.bind", "challenge.cancel",
-                "chat.minecraft", "server.event", "server.status", "console.batch", "sync.result",
+                "chat.minecraft", "server.event", "server.status", "player.profile", "console.batch", "sync.result",
                 "server.command.result")) {
             wire.add(type);
             assertNotNull(OutboundQueue.policy(type), type + " must be sendable");

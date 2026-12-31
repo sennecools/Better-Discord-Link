@@ -497,6 +497,7 @@ public final class HubTransport implements Transport {
                 capabilities.add("console");
             }
             capabilities.add("events");
+            capabilities.add("player_profiles");
             if (config.remoteCommands.enabled) {
                 capabilities.add("remote_commands");
             }

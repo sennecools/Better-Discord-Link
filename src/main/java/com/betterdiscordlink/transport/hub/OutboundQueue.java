@@ -38,6 +38,7 @@ final class OutboundQueue {
             Map.entry("chat.minecraft", new Policy(Lane.NORMAL, 30 * SECOND, false, false)),
             Map.entry("chat.website", new Policy(Lane.NORMAL, 5 * SECOND, true, false)),
             Map.entry("server.status", new Policy(Lane.LOW, MINUTE, false, true)),
+            Map.entry("player.profile", new Policy(Lane.LOW, MINUTE, false, false)),
             Map.entry("server.command.result", new Policy(Lane.NORMAL, 5 * MINUTE, false, false)),
             Map.entry("console.batch", new Policy(Lane.LOW, MINUTE, false, false)));
 

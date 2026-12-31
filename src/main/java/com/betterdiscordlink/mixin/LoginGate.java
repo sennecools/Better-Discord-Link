@@ -9,6 +9,7 @@ import com.betterdiscordlink.minecraft.StyledText;
 import java.time.Duration;
 import java.util.Map;
 import java.util.UUID;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import net.minecraft.network.chat.Component;
 
@@ -19,21 +20,40 @@ public final class LoginGate {
     }
 
     public static Component admit(UUID uuid, String name) {
-        if (RuntimeBridge.admissionBlocked()) {
-            return Component.literal(AdmissionPolicy.UNAVAILABLE);
-        }
+        return admit(uuid, name, false);
+    }
+
+    public static Component admit(UUID uuid, String name, boolean operator) {
         Bridge bridge = RuntimeBridge.bridge();
         if (bridge == null) {
+            return admit(operator, RuntimeBridge.admissionBlocked(), RuntimeBridge.maintenanceConfig(), null, null);
+        }
+        return admit(operator, RuntimeBridge.admissionBlocked(), RuntimeBridge.maintenanceConfig(),
+                () -> bridge.admit(uuid, name), bridge.invite());
+    }
+
+    static Component admit(boolean operator, boolean admissionBlocked, Config maintenance,
+                           Supplier<AdmissionPolicy.Decision> downstream, String invite) {
+        if (admissionBlocked) {
+            return Component.literal(AdmissionPolicy.UNAVAILABLE);
+        }
+        if (maintenance != null && maintenance.maintenanceMode
+                && !(operator && maintenance.allowOpsDuringMaintenance)) {
+            String message = maintenance.maintenanceMessage;
+            return Component.literal(message == null || message.isBlank()
+                    ? Config.DEFAULT_MAINTENANCE_MESSAGE : message);
+        }
+        if (downstream == null) {
             return null;
         }
-        AdmissionPolicy.Decision decision = bridge.admit(uuid, name);
+        AdmissionPolicy.Decision decision = downstream.get();
         if (decision.allowed()) {
             return null;
         }
         // Vanilla logs this component, so it must never carry the challenge code.
         Component shown = Component.literal(decision.reason());
         if (decision.code() != null) {
-            DENIALS.put(shown, verification(bridge.config().verificationMessage, decision.code(), bridge.invite()));
+            DENIALS.put(shown, verification(maintenance.verificationMessage, decision.code(), invite));
         }
         return shown;
     }
